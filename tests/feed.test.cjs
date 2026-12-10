@@ -4,8 +4,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)][0][1];
+const appsScriptCode = html.match(/<pre id="appsScriptCode"[^>]*>([\s\S]*?)<\/pre>/)[1]
+  .replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
 const priceTable = price => ({
   cols: ['Symbol', 'Price', 'ChangePct', 'High', 'Low', 'Volume'].map(label => ({ label })),
   rows: [{ c: ['RELIANCE', price, -2, 1323, 1277, 1000].map(v => ({ v })) }]
@@ -258,9 +260,161 @@ test('disconnecting while a request is pending cannot reconnect or import trades
   assert.match(app.element('syncStatusText').textContent, /disconnected/);
 });
 
+function signalDashboard() {
+  const app = dashboard();
+  app.run(`
+    state.cashReserve = 100000;
+    Object.assign(state.stocks.RELIANCE, {
+      price:100, stopLoss:90, target1:120, target2:130,
+      ema20:101, ema50:100, ema100:100, ema200:99,
+      quoteTime:new Date().toISOString(), quoteSource:'YAHOO / APPS SCRIPT',
+      technicalVerifiedAt:new Date().toISOString()
+    });
+  `);
+  return app;
+}
+
+test('buy candidates require fresh quotes and independently confirmed technicals', () => {
+  const app = signalDashboard();
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /BUY/);
+  app.run('state.stocks.RELIANCE.quoteTime = new Date(Date.now() - 121000).toISOString();');
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /UNVERIFIED/);
+  app.run(`state.stocks.RELIANCE.quoteTime = new Date().toISOString();
+    state.stocks.RELIANCE.technicalVerifiedAt = null;`);
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /UNVERIFIED/);
+  app.run(`state.stocks.RELIANCE.technicalVerifiedAt = new Date().toISOString();
+    state.stocks.RELIANCE.quoteSource = 'GOOGLE SHEET (DELAYED)';`);
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /UNVERIFIED/);
+});
+
+test('at the stop-loss or far below an EMA, the engine cannot call it a support buy', () => {
+  const app = signalDashboard();
+  app.run('state.stocks.RELIANCE.price = 90;');
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /STOP-LOSS/);
+  assert.doesNotMatch(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /BUY/);
+  app.run(`state.stocks.RELIANCE.price = 80; state.stocks.RELIANCE.stopLoss = 70;`);
+  assert.ok(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).pillars[0].score") < 0);
+  assert.doesNotMatch(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /BUY/);
+});
+
+test('targets override overlapping support bands, and rounded-up R:R cannot qualify a buy', () => {
+  const app = signalDashboard();
+  app.run('state.stocks.RELIANCE.target1 = 100;');
+  assert.ok(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).pillars[0].score") < 0);
+  app.run('state.stocks.RELIANCE.target1 = 114.99;');
+  assert.doesNotMatch(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).label"), /BUY/);
+});
+
+test('holding target exits remain available when all required inputs are current', () => {
+  const app = signalDashboard();
+  app.run('state.stocks.RELIANCE.price = 130;');
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{RELIANCE:{qty:10,netBreakeven:110}}}).label"), /SELL/);
+  app.run('state.stocks.RELIANCE.price = 120;');
+  assert.match(app.run("evaluateSignal('RELIANCE', {bySymbol:{RELIANCE:{qty:10,netBreakeven:110}}}).label"), /TRIM/);
+});
+
+test('sample news and expired manual news are not current sentiment; negated keywords are neutral', () => {
+  const app = signalDashboard();
+  assert.equal(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).rawNewsSum"), 0);
+  app.run(`state.news.push({
+    symbol:'RELIANCE',source:'manual',score:30,createdAt:new Date().toISOString()
+  });`);
+  assert.equal(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).rawNewsSum"), 30);
+  app.run('state.news[state.news.length - 1].createdAt = new Date(Date.now() - DAY_MS).toISOString();');
+  assert.equal(app.run("evaluateSignal('RELIANCE', {bySymbol:{}}).rawNewsSum"), 0);
+  assert.equal(app.run("scoreHeadlineNLP('No downgrade for the company').score"), 0);
+  assert.equal(app.run("scoreHeadlineNLP('Analyst is not bullish').score"), 0);
+});
+
+const volumeNow = Date.parse('2026-12-10T09:01:00Z');
+function volumeStock(latestVolume = 2000, now = volumeNow) {
+  const end = Math.floor(now / 300000) * 300000;
+  return {
+    price: 100, quoteTime: new Date(now).toISOString(), quoteSource: 'YAHOO / APPS SCRIPT',
+    volumeBars: Array.from({ length: 21 }, (_, i) => ({
+      time: new Date(end - (21 - i) * 300000).toISOString(),
+      open: 100, close: 101, volume: i === 20 ? latestVolume : 1000
+    }))
+  };
+}
+
+test('volume surge threshold uses exactly the prior 20 candles, excluding the current candle', () => {
+  const app = dashboard();
+  app.context.stock = volumeStock(1999);
+  assert.equal(app.run(`evaluateVolumeSurge(stock, ${volumeNow}).surge`), false);
+  app.context.stock = volumeStock(2000);
+  assert.equal(app.run(`evaluateVolumeSurge(stock, ${volumeNow}).ratio`), 2);
+  assert.equal(app.run(`evaluateVolumeSurge(stock, ${volumeNow}).surge`), true);
+  app.context.stock.volumeBars.push({
+    time: new Date(volumeNow - 60000).toISOString(), open: 100, close: 99, volume: 999999
+  });
+  assert.equal(app.run(`evaluateVolumeSurge(stock, ${volumeNow}).ratio`), 2);
+});
+
+test('volume alerts never use stale quotes/candles, daily totals, zero baselines, or off-session data', () => {
+  const app = dashboard();
+  for (const kind of ['staleQuote', 'staleBars', 'dailyOnly', 'zeroBaseline']) {
+    const stock = volumeStock();
+    if (kind === 'staleQuote') stock.quoteTime = new Date(volumeNow - 121000).toISOString();
+    if (kind === 'staleBars') stock.volumeBars = volumeStock(2000, volumeNow - 15 * 60000).volumeBars;
+    if (kind === 'dailyOnly') { stock.volume = 9999999; delete stock.volumeBars; }
+    if (kind === 'zeroBaseline') stock.volumeBars.forEach((bar, i) => { if (i < 20) bar.volume = 0; });
+    app.context.stock = stock;
+    assert.equal(app.run(`evaluateVolumeSurge(stock, ${volumeNow}).ready`), false, kind);
+  }
+  const offSession = Date.parse('2026-12-10T11:00:00Z');
+  app.context.stock = volumeStock(2000, offSession);
+  assert.equal(app.run(`evaluateVolumeSurge(stock, ${offSession}).ready`), false);
+});
+
+test('one volume alert per symbol/candle persists through reload without changing the portfolio', () => {
+  const app = dashboard();
+  app.context.stock = volumeStock();
+  app.run('state.stocks.RELIANCE = {...state.stocks.RELIANCE,...stock};');
+  const before = app.run('computeHoldingsFromLedger().totalInvested');
+  assert.equal(app.run(`processVolumeAlert('RELIANCE', ${volumeNow}).ratio`), 2);
+  assert.equal(app.run(`processVolumeAlert('RELIANCE', ${volumeNow})`), null);
+  app.run('saveState(); state = loadState();');
+  assert.equal(app.run(`processVolumeAlert('RELIANCE', ${volumeNow})`), null);
+  assert.equal(app.run('state.volumeAlerts.history.length'), 1);
+  assert.equal(app.run('computeHoldingsFromLedger().totalInvested'), before);
+  app.context.stock = volumeStock(2000, volumeNow + 300000);
+  app.run('state.stocks.RELIANCE = {...state.stocks.RELIANCE,...stock};');
+  assert.equal(app.run(`processVolumeAlert('RELIANCE', ${volumeNow + 300000}).ratio`), 2);
+  app.context.stock = volumeStock(2000);
+  app.context.stock.quoteTime = new Date(volumeNow + 300000).toISOString();
+  app.run('state.stocks.RELIANCE = {...state.stocks.RELIANCE,...stock};');
+  assert.equal(app.run(`processVolumeAlert('RELIANCE', ${volumeNow + 300000})`), null);
+  assert.equal(app.run('state.volumeAlerts.history.length'), 2);
+});
+
+test('copied relay returns exactly 21 completed five-minute candles, excluding the forming candle', () => {
+  const start = Math.floor(Date.now() / 300000) * 300;
+  const timestamps = Array.from({ length: 23 }, (_, i) => start - (22 - i) * 300);
+  const relay = vm.createContext({
+    UrlFetchApp: { fetch: url => {
+      assert.match(url, /interval=5m&range=5d/);
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify({ chart: { result: [{
+          meta: { regularMarketPrice: 100, regularMarketTime: start },
+          timestamp: timestamps,
+          indicators: { quote: [{
+            open: timestamps.map(() => 100), close: timestamps.map(() => 101),
+            volume: timestamps.map(() => 1000)
+          }] }
+        }] } })
+      };
+    } }
+  });
+  vm.runInContext(appsScriptCode, relay);
+  const bars = vm.runInContext("getQuote('RELIANCE').volumeBars", relay);
+  assert.equal(bars.length, 21);
+  assert.equal(bars[20].time, new Date((start - 300) * 1000).toISOString());
+  assert.equal(bars[0].time, new Date((start - 21 * 300) * 1000).toISOString());
+});
+
 test('copied Apps Script returns provider time and explicitly rejects upstream failures', () => {
-  const code = html.match(/<pre id="appsScriptCode"[^>]*>([\s\S]*?)<\/pre>/)[1]
-    .replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
   let status = 200;
   const relay = vm.createContext({
     UrlFetchApp: { fetch: () => ({
@@ -274,7 +428,7 @@ test('copied Apps Script returns provider time and explicitly rejects upstream f
       createTextOutput: text => ({ text, setMimeType() { return this; } })
     }
   });
-  vm.runInContext(code, relay);
+  vm.runInContext(appsScriptCode, relay);
   const quote = JSON.parse(vm.runInContext('doGet({parameter:{symbol:"RELIANCE"}}).text', relay));
   assert.equal(quote.time, new Date(1796800000 * 1000).toISOString());
   status = 429;

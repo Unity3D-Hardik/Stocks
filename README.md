@@ -1,6 +1,6 @@
 # Stocks
 
-Open [index.html.html](./index.html.html) in a normal browser tab. Restricted
+Open [index.html](./index.html) in a normal browser tab. Restricted
 previews or browser/network policies may block the external JSONP scripts.
 
 ## Google Sheet feed
@@ -76,6 +76,56 @@ Enable `ALLOW_PUBLIC_WRITES` only if public writes to that sheet are acceptable.
 Re-deploy the updated script when upgrading; writes now require `action=append`
 and an acknowledged saved row. If a push is unconfirmed, check the Sheet before
 copying/retrying to avoid duplicates.
+
+## Signal limitations and news
+
+The four-pillar score is an unvalidated heuristic, not a backtested investment
+strategy or an order-execution engine. Its weights/thresholds do not establish
+profitability, suitability, or protection against gaps/slippage. Cash affects
+sizing in this heuristic, not the underlying company's value.
+
+Actionable candidate labels require a relay quote with a provider timestamp
+no older than two minutes and independently checked daily EMAs/SL/targets
+confirmed within 24 hours in **Edit Cash / SL**. Reference levels are not
+recalculated automatically. Sheet/manual quotes do not establish that freshness,
+so those feeds display **DATA UNVERIFIED / REVIEW ONLY**. Freshness is rechecked
+every 30 seconds even when network polling is paused.
+
+At/below the stop-loss, the engine blocks averaging down. EMA support means
+within +/-0.5%, not any price below an EMA. Targets take precedence over support,
+and buy candidates require an indicative R:R of at least 1.5 using unrounded
+values. Targets/stop-losses and event flags remain user-defined assumptions;
+the simulator does not enforce the event allocation gate or place real orders.
+
+**News does not update in real time.** No news API is connected. Bundled/legacy
+headlines have no verified provenance and are displayed as reference-only,
+excluded from scoring. New manually pasted headlines are timestamped, clearly
+labeled manual, and expire from scoring after 24 hours. Keyword sentiment
+(including limited negation handling) is not factual verification or a reliable
+interpretation of complex disclosures.
+
+## Volume-surge dashboard alerts
+
+Redeploy the updated copied Apps Script and select relay prices. It returns up
+to 21 completed five-minute candles from Yahoo's five-day chart history.
+Google Sheet daily cumulative volume is not enough for this alert rule.
+
+The latest completed candle triggers at **at least 2x** the mean volume of the
+previous 20 completed candles (excluding the tested candle). UP/DOWN describes
+that candle's close versus open; volume alone is not a buy/sell trigger.
+The rolling baseline can span sessions and is not time-of-day-adjusted RVOL.
+Opening/closing activity and company events can produce false positives.
+
+Alerts require fresh quotes, a same-day completed candle no more than ten
+minutes old, a positive baseline, and normal NSE weekday session hours
+(09:15-15:30 IST). This is not an exchange holiday calendar. Incomplete candles,
+invalid data, stale feeds and insufficient history produce no alert.
+Provider delays/rate limits may prevent timely alerts; no real-time guarantee
+is implied. One alert per symbol/candle is retained across reloads.
+
+Alerts appear only in the open dashboard while polling is enabled. There is
+no background service, browser push, SMS or email notification. Disable them
+with the **Volume-surge dashboard alerts** checkbox if needed.
 
 ## Validation
 

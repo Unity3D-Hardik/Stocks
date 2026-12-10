@@ -515,6 +515,12 @@
           <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Volume</div><div id="ohlcVol" class="mono text-sky" style="font-size:13px; font-weight:700;">93.09L</div></div>
           <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Stop-Loss</div><div id="techSL" class="mono text-rose" style="font-size:13px; font-weight:700;">₹1,295.00</div></div>
         </div>
+        <div class="info-banner">
+          <label><input id="volumeAlertsEnabled" type="checkbox" onchange="setVolumeAlertsEnabled(this.checked)" /> Volume-surge dashboard alerts</label>
+          <div id="volumeSurgeStatus">Requires fresh completed 5-minute candles from the updated Apps Script relay.</div>
+          <div id="volumeAlertList"></div>
+          <div class="card-sub">Rule: latest completed candle volume ≥ 2× the previous 20-candle average. Not a buy/sell signal. Alerts work only while this page is open and polling.</div>
+        </div>
 
         <div class="kpi-grid-4" style="gap:8px;">
           <div class="kpi-box" style="padding:8px;"><div class="kpi-label">20-EMA</div><div id="techEma20" class="mono text-muted" style="font-size:12px; font-weight:700;">₹1,338.00</div></div>
@@ -537,7 +543,7 @@
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div>
               <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--text-muted);">
-                4-Pillar Composite Signal Engine (-100 to +100)
+                4-Pillar Research Score (Unvalidated Heuristic)
               </div>
               <div id="decisionSignalText" style="font-size:20px; font-weight:800;">STAGGERED BUY (50% TRANCHE)</div>
             </div>
@@ -655,8 +661,8 @@
       <div class="card col-5">
         <div class="card-header">
           <div>
-            <div class="card-title">Catalyst News Feed &amp; Headline Scorer</div>
-            <div class="card-sub">Tier 1 (±35) • Tier 2 (±15) • Tier 3 Noise (±3) with negation handling</div>
+            <div class="card-title">Manual News Log &amp; Headline Scorer (Not Live)</div>
+            <div class="card-sub">No news provider is connected. Sample/legacy headlines are unverified and excluded from signals. Manually entered headlines expire from scoring after 24 hours; keyword sentiment is not fact-checking.</div>
           </div>
           <span id="newsScoreBadge" class="badge badge-amber">News: -10</span>
         </div>
@@ -880,7 +886,7 @@ function getQuote(symbol) {
   var sym = String(symbol || 'RELIANCE').trim().toUpperCase();
   if (!/^[A-Z0-9&amp;._-]+$/.test(sym)) throw new Error('Invalid NSE symbol');
   var url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
-    encodeURIComponent(sym + '.NS') + '?interval=5m&amp;range=1d';
+    encodeURIComponent(sym + '.NS') + '?interval=5m&amp;range=5d';
   var response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
   if (response.getResponseCode() !== 200) {
     throw new Error('Yahoo Finance HTTP ' + response.getResponseCode());
@@ -889,16 +895,33 @@ function getQuote(symbol) {
   if (!chart || chart.error || !chart.result || !chart.result[0]) {
     throw new Error('Yahoo Finance returned no quote');
   }
-  var meta = chart.result[0].meta;
+  var result = chart.result[0];
+  var meta = result.meta;
   if (!meta || typeof meta.regularMarketPrice !== 'number' ||
       !isFinite(meta.regularMarketPrice) || meta.regularMarketPrice &lt;= 0 ||
       !meta.regularMarketTime) throw new Error('Quote price or timestamp missing');
+  var bars = [];
+  var values = result.indicators &amp;&amp; result.indicators.quote &amp;&amp; result.indicators.quote[0];
+  if (values &amp;&amp; Array.isArray(result.timestamp) &amp;&amp;
+      Array.isArray(values.open) &amp;&amp; Array.isArray(values.close) &amp;&amp; Array.isArray(values.volume)) {
+    result.timestamp.forEach(function(time, i) {
+      if ((time + 300) * 1000 &gt; Date.now()) return;
+      var bar = {
+        time: new Date(time * 1000).toISOString(),
+        open: values.open[i], close: values.close[i], volume: values.volume[i]
+      };
+      if (typeof bar.open === 'number' &amp;&amp; isFinite(bar.open) &amp;&amp; bar.open &gt; 0 &amp;&amp;
+          typeof bar.close === 'number' &amp;&amp; isFinite(bar.close) &amp;&amp; bar.close &gt; 0 &amp;&amp;
+          typeof bar.volume === 'number' &amp;&amp; isFinite(bar.volume) &amp;&amp; bar.volume &gt;= 0) bars.push(bar);
+    });
+  }
   return {
     symbol: sym, price: meta.regularMarketPrice,
     prevClose: meta.chartPreviousClose,
     high: meta.regularMarketDayHigh, low: meta.regularMarketDayLow,
     volume: meta.regularMarketVolume,
-    time: new Date(meta.regularMarketTime * 1000).toISOString()
+    time: new Date(meta.regularMarketTime * 1000).toISOString(),
+    volumeBars: bars.slice(-21)
   };
 }
 function doGet(e) {
@@ -948,7 +971,12 @@ function doGet(e) {
         <div class="field"><label>Active Stock Stop-Loss (₹)</label><input type="number" id="edStockSL" step="0.5" /></div>
         <div class="field"><label>Target 1 / Resistance (₹)</label><input type="number" id="edStockT1" step="0.5" /></div>
         <div class="field"><label>Target 2 / Extended (₹)</label><input type="number" id="edStockT2" step="0.5" /></div>
+        <div class="field"><label>Daily 20-EMA (₹)</label><input type="number" id="edEma20" step="0.05" /></div>
+        <div class="field"><label>Daily 50-EMA (₹)</label><input type="number" id="edEma50" step="0.05" /></div>
+        <div class="field"><label>Daily 100-EMA (₹)</label><input type="number" id="edEma100" step="0.05" /></div>
+        <div class="field"><label>Daily 200-EMA (₹)</label><input type="number" id="edEma200" step="0.05" /></div>
       </div>
+      <label class="card-sub"><input type="checkbox" id="edVerifyTechnicals" /> I independently checked these daily EMAs, stop-loss and targets today. They are not updated automatically. Confirmation expires after 24 hours.</label>
       <div id="editCashHelp" class="card-sub"></div>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button class="btn-secondary" onclick="closeModal('editCashModal')">Cancel</button>
@@ -965,9 +993,12 @@ function doGet(e) {
     const BUY_CHARGE_RATE = 0.001186;   // 0.1% STT + 0.015% Stamp Duty + NSE/SEBI/GST
     const SELL_CHARGE_RATE = 0.001036;  // 0.1% STT + NSE/SEBI/GST
     const DP_CHARGE = 15.93;            // CDSL DP charge incl. 18% GST
+    const MAX_QUOTE_AGE_MS = 2 * 60 * 1000;
+    const DAY_MS = 24 * 60 * 60 * 1000;
 
     let state = null;
     let autoRefreshTimer = null;
+    let freshnessTimer = null;
     let lastHoverPoints = [];
     let isSyncing = false;
     let syncVersion = 0;
@@ -1001,6 +1032,7 @@ function doGet(e) {
           ledgerFilter: 'ALL'
         },
         lastSavedTrade: null,
+        volumeAlerts: { enabled: true, history: [], lastCandleBySymbol: {} },
         trades: [],
         stocks: {
           RELIANCE: {
@@ -1095,6 +1127,7 @@ function doGet(e) {
           ...parsed,
           sheetConfig: { ...defaults.sheetConfig, ...(parsed.sheetConfig || {}) },
           ui: { ...defaults.ui, ...(parsed.ui || {}) },
+          volumeAlerts: { ...defaults.volumeAlerts, ...(parsed.volumeAlerts || {}) },
           stocks: { ...defaults.stocks, ...(parsed.stocks || {}) },
           trades: Array.isArray(parsed.trades) ? parsed.trades : defaults.trades,
           news: Array.isArray(parsed.news) ? parsed.news : defaults.news
@@ -1294,6 +1327,10 @@ function doGet(e) {
       document.getElementById('edStockSL').value = stk ? stk.stopLoss : 0;
       document.getElementById('edStockT1').value = stk ? stk.target1 : 0;
       document.getElementById('edStockT2').value = stk ? stk.target2 : 0;
+      for (const period of [20, 50, 100, 200]) {
+        document.getElementById(`edEma${period}`).value = stk ? stk[`ema${period}`] : 0;
+      }
+      document.getElementById('edVerifyTechnicals').checked = false;
       openModal('editCashModal');
     }
 
@@ -1302,6 +1339,15 @@ function doGet(e) {
       const newSL = parseFloat(document.getElementById('edStockSL').value);
       const newT1 = parseFloat(document.getElementById('edStockT1').value);
       const newT2 = parseFloat(document.getElementById('edStockT2').value);
+      const levels = { stopLoss: newSL, target1: newT1, target2: newT2 };
+      for (const period of [20, 50, 100, 200]) {
+        levels[`ema${period}`] = Number(document.getElementById(`edEma${period}`).value);
+      }
+      if (!Object.values(levels).every(v => Number.isFinite(v) && v > 0) ||
+          !(newSL < newT1 && newT1 < newT2)) {
+        showToast('Enter positive technical levels with Stop-Loss < Target 1 < Target 2.', true);
+        return;
+      }
 
       if (!usesSheetCash() && !isNaN(newCash) && newCash >= 0) {
         state.cashReserve = newCash;
@@ -1309,9 +1355,13 @@ function doGet(e) {
       }
       const stk = state.stocks[state.activeSymbol];
       if (stk) {
-        if (!isNaN(newSL) && newSL > 0) stk.stopLoss = newSL;
-        if (!isNaN(newT1) && newT1 > 0) stk.target1 = newT1;
-        if (!isNaN(newT2) && newT2 > 0) stk.target2 = newT2;
+        const changed = Object.entries(levels).some(([key, value]) => stk[key] !== value);
+        Object.assign(stk, levels);
+        if (document.getElementById('edVerifyTechnicals').checked) {
+          stk.technicalVerifiedAt = new Date().toISOString();
+        } else if (changed) {
+          stk.technicalVerifiedAt = null;
+        }
       }
       saveState();
       renderAll();
@@ -1441,8 +1491,14 @@ function doGet(e) {
 
       let bullHits = 0;
       let bearHits = 0;
-      bullWords.forEach(w => { if (text.includes(w)) bullHits++; });
-      bearWords.forEach(w => { if (text.includes(w)) bearHits++; });
+      const hasUnnegatedWord = word => {
+        const pattern = new RegExp(`\\b${word}\\b`, 'g');
+        return [...text.matchAll(pattern)].some(match =>
+          !/\b(no|not|never|denies|denied|without)\s+(?:\w+\s+){0,2}$/.test(text.slice(0, match.index))
+        );
+      };
+      bullWords.forEach(w => { if (hasUnnegatedWord(w)) bullHits++; });
+      bearWords.forEach(w => { if (hasUnnegatedWord(w)) bearHits++; });
 
       // Negation / mixed-clause handling (e.g., "trims target but maintains Outperform")
       let rawDir = bullHits - bearHits;
@@ -1461,46 +1517,124 @@ function doGet(e) {
       return { tier, score };
     }
 
-    function evaluateSignal(symbol, holdingsData) {
+    function isFreshQuote(stk, now = Date.now()) {
+      const age = now - Date.parse(stk.quoteTime);
+      return Number.isFinite(age) && age >= 0 && age <= MAX_QUOTE_AGE_MS &&
+        Number.isFinite(stk.price) && stk.price > 0 &&
+        stk.quoteSource === 'YAHOO / APPS SCRIPT';
+    }
+
+    function isCurrentManualNews(item, now = Date.now()) {
+      const age = now - Date.parse(item.createdAt);
+      return item.source === 'manual' && Number.isFinite(age) && age >= 0 && age < DAY_MS;
+    }
+
+    function evaluateVolumeSurge(stk, now = Date.now()) {
+      if (!isFreshQuote(stk, now)) return { ready: false, reason: 'Volume alerts need a fresh provider-timestamped relay quote (not Sheet daily totals).' };
+      const local = new Date(now + 330 * 60000);
+      const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+      if ([0, 6].includes(local.getUTCDay()) || minutes < 555 || minutes >= 930) {
+        return { ready: false, reason: 'Outside normal NSE session hours; no volume alert.' };
+      }
+      if (!Array.isArray(stk.volumeBars) || stk.volumeBars.length < 21) {
+        return { ready: false, reason: 'Need 21 completed 5-minute candles. Redeploy the updated Apps Script and select relay prices.' };
+      }
+      if (stk.volumeBars.some(b => !Number.isFinite(Date.parse(b.time)) ||
+          !Number.isFinite(b.volume) || b.volume < 0 ||
+          !Number.isFinite(b.open) || b.open <= 0 || !Number.isFinite(b.close) || b.close <= 0)) {
+        return { ready: false, reason: 'Invalid OHLCV candle data; no volume alert.' };
+      }
+      const bars = [...new Map(stk.volumeBars.map(b => [Date.parse(b.time), b])).values()]
+        .filter(b => Date.parse(b.time) + 300000 <= now)
+        .sort((a, b) => Date.parse(a.time) - Date.parse(b.time)).slice(-21);
+      if (bars.length < 21) return { ready: false, reason: 'Waiting for 21 completed, distinct 5-minute candles.' };
+      const latest = bars[20];
+      const end = Date.parse(latest.time) + 300000;
+      if (now - end > 600000 || new Date(end + 330 * 60000).toISOString().slice(0, 10) !== local.toISOString().slice(0, 10)) {
+        return { ready: false, reason: 'Latest completed candle is stale; no volume alert.' };
+      }
+      const average = bars.slice(0, 20).reduce((sum, b) => sum + b.volume, 0) / 20;
+      if (average <= 0) return { ready: false, reason: 'Prior 20-candle volume average is zero; no volume alert.' };
+      const ratio = latest.volume / average;
+      const direction = latest.close > latest.open ? 'UP candle' : latest.close < latest.open ? 'DOWN candle' : 'FLAT candle';
+      return {
+        ready: true, surge: ratio >= 2, ratio, direction, time: latest.time,
+        reason: `Latest completed 5m volume: ${ratio.toFixed(2)}x previous 20-candle average (${direction}).`
+      };
+    }
+
+    function processVolumeAlert(symbol, now = Date.now()) {
+      if (!state.volumeAlerts.enabled) return null;
+      const result = evaluateVolumeSurge(state.stocks[symbol], now);
+      if (!result.ready || !result.surge ||
+          Date.parse(result.time) <= Date.parse(state.volumeAlerts.lastCandleBySymbol[symbol])) return null;
+      const alert = { symbol, time: result.time, ratio: result.ratio, direction: result.direction };
+      state.volumeAlerts.lastCandleBySymbol[symbol] = result.time;
+      state.volumeAlerts.history = [alert, ...state.volumeAlerts.history].slice(0, 20);
+      showToast(`${symbol}: volume surge ${result.ratio.toFixed(2)}x (${result.direction}). Research alert, not a buy/sell instruction.`);
+      return alert;
+    }
+
+    function setVolumeAlertsEnabled(enabled) {
+      state.volumeAlerts.enabled = enabled;
+      saveState();
+      renderAll();
+    }
+
+    function evaluateSignal(symbol, holdingsData, now = Date.now()) {
       const stk = state.stocks[symbol];
       const hold = holdingsData.bySymbol[symbol] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
       const p = stk.price;
+      const levelsValid = [stk.ema20, stk.ema50, stk.ema100, stk.ema200, stk.stopLoss, stk.target1, stk.target2]
+        .every(value => Number.isFinite(value) && value > 0) &&
+        stk.stopLoss < stk.target1 && stk.target1 < stk.target2;
+      const technicalAge = now - Date.parse(stk.technicalVerifiedAt);
+      const dataWarnings = [];
+      if (!isFreshQuote(stk, now)) dataWarnings.push('Need a provider-timestamped quote no older than 2 minutes; Sheet/manual prices are reference-only.');
+      if (!levelsValid || !Number.isFinite(technicalAge) || technicalAge < 0 || technicalAge >= DAY_MS) {
+        dataWarnings.push('Daily EMAs, stop-loss and targets need independent verification in Edit Cash / SL (expires after 24 hours).');
+      }
 
       // Pillar 1: Technical & EMA Support (Weight 35%)
       let techScore = 0;
       let techReason = '';
-      if (p < stk.stopLoss) {
+      if (!levelsValid) {
+        techReason = 'Invalid or missing technical levels';
+      } else if (p <= stk.stopLoss) {
         techScore = -75;
         techReason = `Below SL (₹${stk.stopLoss.toFixed(0)}) — breakdown risk`;
-      } else if (p <= stk.ema100 * 1.005) {
-        techScore = 62;
-        techReason = `Testing 100-EMA (₹${stk.ema100.toFixed(0)}) support floor`;
-      } else if (p <= stk.ema50 * 1.005) {
-        techScore = 45;
-        techReason = `At 50-EMA (₹${stk.ema50.toFixed(0)}) pullback zone`;
       } else if (p >= stk.target2) {
         techScore = -60;
         techReason = `Extended above Target 2 (₹${stk.target2.toFixed(0)})`;
       } else if (p >= stk.target1) {
         techScore = -30;
-        techReason = `Approaching resistance R2 (₹${stk.target1.toFixed(0)})`;
+        techReason = `At or above Target 1 (₹${stk.target1.toFixed(0)})`;
+      } else if (p >= stk.ema100 * 0.995 && p <= stk.ema100 * 1.005) {
+        techScore = 62;
+        techReason = `Testing 100-EMA (₹${stk.ema100.toFixed(0)}) support floor`;
+      } else if (p >= stk.ema50 * 0.995 && p <= stk.ema50 * 1.005) {
+        techScore = 45;
+        techReason = `At 50-EMA (₹${stk.ema50.toFixed(0)}) pullback zone`;
+      } else if (p < Math.min(stk.ema50, stk.ema100) * 0.995) {
+        techScore = -45;
+        techReason = 'Below both 50-EMA and 100-EMA; support is not confirmed';
       } else {
         techScore = 10;
-        techReason = `Consolidating between 50-EMA & 20-EMA`;
+        techReason = 'Outside the defined EMA support bands';
       }
 
       // Pillar 2: Tier-Weighted News (Weight 30%)
-      const symNews = state.news.filter(n => (!n.symbol || n.symbol === symbol) && !n.muted);
+      const symNews = state.news.filter(n => (!n.symbol || n.symbol === symbol) && !n.muted && isCurrentManualNews(n, now));
       const rawNewsSum = symNews.reduce((acc, n) => acc + (Number(n.score) || 0), 0);
       const newsScore = Math.max(-100, Math.min(100, rawNewsSum * 1.5));
       const newsReason = symNews.length
         ? `${symNews.length} active catalysts (Raw sum ${rawNewsSum >= 0 ? '+' : ''}${rawNewsSum})`
-        : 'No active catalysts logged';
+        : 'No current manual headlines; live news is not connected';
 
       // Pillar 3: Risk-Reward & Breakeven Edge (Weight 20%)
-      const upside = Math.max(0, stk.target1 - p);
-      const downside = Math.max(0.5, p - stk.stopLoss);
-      const rrRatio = p <= stk.stopLoss ? 0 : +(upside / downside).toFixed(1);
+      const upside = levelsValid ? Math.max(0, stk.target1 - p) : 0;
+      const downside = levelsValid ? p - stk.stopLoss : 0;
+      const rrRatio = downside > 0 ? upside / downside : 0;
       let rrScore = 0;
       let rrReason = '';
       if (p <= stk.stopLoss) {
@@ -1508,13 +1642,13 @@ function doGet(e) {
         rrReason = 'Stop-loss breached; wait for base formation';
       } else if (rrRatio >= 3) {
         rrScore = 75;
-        rrReason = `Asymmetric R:R ${rrRatio}:1 to ₹${stk.target1.toFixed(0)}`;
+        rrReason = `Indicative R:R ${rrRatio.toFixed(1)}:1 to ₹${stk.target1.toFixed(0)}`;
       } else if (rrRatio >= 1.5) {
         rrScore = 35;
-        rrReason = `Favorable R:R ${rrRatio}:1 to Target 1`;
+        rrReason = `Indicative R:R ${rrRatio.toFixed(1)}:1 to Target 1`;
       } else {
         rrScore = -25;
-        rrReason = `Compressed R:R ${rrRatio}:1 near resistance`;
+        rrReason = `Compressed R:R ${rrRatio.toFixed(1)}:1 near resistance`;
       }
 
       // Pillar 4: Position Sizing & Cash Guardrail (Weight 15%)
@@ -1538,17 +1672,21 @@ function doGet(e) {
         posScore * 0.15
       );
 
-      const fallingKnife = p < stk.stopLoss;
+      const fallingKnife = p <= stk.stopLoss;
+      const supportCandidate = techScore >= 40 && rrRatio >= 1.5 && p < stk.target1;
       let label = 'HOLD / MONITOR';
       let cssClass = 'decision-hold';
       let badgeClass = 'badge-amber';
       let directive = '';
 
-      if (fallingKnife) {
-        label = 'FALLING KNIFE GUARD — DO NOT ADD';
+      if (dataWarnings.length) {
+        label = 'DATA UNVERIFIED / REVIEW ONLY';
+        directive = dataWarnings.join(' ') + ' The score is a heuristic, not a validated trading recommendation.';
+      } else if (fallingKnife) {
+        label = hold.qty > 0 ? 'STOP-LOSS REACHED / REVIEW EXIT RISK' : 'STOP-LOSS GUARD — DO NOT ADD';
         cssClass = 'decision-sell';
         badgeClass = 'badge-rose';
-        directive = `Price (${formatINR(p)}) is below Stop-Loss (${formatINR(stk.stopLoss)}). Pause averaging down until daily close reclaims ₹${stk.stopLoss.toFixed(0)}+.`;
+        directive = `Price (${formatINR(p)}) is at or below your stop-loss (${formatINR(stk.stopLoss)}). Do not average down based on this score; review your predefined risk plan. This is not a guaranteed execution price.`;
       } else if (hold.qty > 0 && p >= stk.target2 && p > hold.netBreakeven) {
         label = 'SELL / BOOK FULL PROFIT';
         cssClass = 'decision-sell';
@@ -1559,23 +1697,23 @@ function doGet(e) {
         cssClass = 'decision-trim';
         badgeClass = 'badge-purple';
         directive = `Price reached swing resistance (${formatINR(stk.target1)}). Book 50% above Net BE (${formatINR(hold.netBreakeven)}) and trail remainder to ₹${stk.target2.toFixed(0)}.`;
-      } else if (composite >= 35 && state.cashReserve > 10000) {
+      } else if (supportCandidate && composite >= 35 && state.cashReserve > 10000) {
         if (stk.eventGateEnabled) {
           label = 'STAGGERED BUY (50% TRANCHE)';
           cssClass = 'decision-staggered';
           badgeClass = 'badge-sky';
-          directive = `Support + R:R (${rrRatio}:1) favor buying, but Binary Event Gate is ON (${stk.eventGateLabel}). Deploy max 50% now and keep 50% for ₹${stk.stopLoss.toFixed(0)}.`;
+          directive = `Support candidate with indicative R:R ${rrRatio.toFixed(1)}:1. Your event gate is ON (${stk.eventGateLabel}); any allocation needs independent review. The simulator does not enforce this gate. Do not place a second tranche at the stop-loss automatically.`;
         } else {
           label = 'ACCUMULATE / BUY SUPPORT';
           cssClass = 'decision-buy';
           badgeClass = 'badge-emerald';
-          directive = `Strong technical support near ₹${stk.ema100.toFixed(0)} with R:R ${rrRatio}:1. Ideal zone to average down toward Target 1 (₹${stk.target1.toFixed(0)}).`;
+          directive = `Support candidate with indicative R:R ${rrRatio.toFixed(1)}:1 to Target 1 (${formatINR(stk.target1)}). Confirm trend, liquidity and position risk independently; this heuristic has not been backtested.`;
         }
-      } else if (composite >= 12 && state.cashReserve > 10000) {
+      } else if (supportCandidate && composite >= 12 && state.cashReserve > 10000) {
         label = 'STAGGERED BUY (50% TRANCHE)';
         cssClass = 'decision-staggered';
         badgeClass = 'badge-sky';
-        directive = `Testing support (${formatINR(p)}) with mixed news sentiment. Split fresh capital into two tranches near ₹${p.toFixed(0)} and ₹${stk.stopLoss.toFixed(0)}.`;
+        directive = `Possible support near ${formatINR(p)}, not a confirmed entry. Review risk and current news before considering a staged allocation; do not treat the stop-loss as an automatic buy level.`;
       } else {
         label = 'HOLD / WAIT FOR TRIGGER';
         cssClass = 'decision-hold';
@@ -1592,6 +1730,7 @@ function doGet(e) {
         fallingKnife,
         rrRatio,
         rawNewsSum,
+        dataWarnings,
         pillars: [
           { name: 'Technical / EMAs (35%)', score: techScore, reason: techReason },
           { name: 'Tier-Weighted News (30%)', score: Math.round(newsScore), reason: newsReason },
@@ -1884,6 +2023,8 @@ function doGet(e) {
         headline: text,
         tier,
         score,
+        source: 'manual',
+        createdAt: new Date().toISOString(),
         date: 'Today',
         muted: false
       });
@@ -1932,6 +2073,7 @@ function doGet(e) {
           state = {
             ...defaults, ...imported,
             sheetConfig: { ...defaults.sheetConfig, ...(imported.sheetConfig || {}) },
+            volumeAlerts: { ...defaults.volumeAlerts, ...(imported.volumeAlerts || {}) },
             ui: { ...defaults.ui, ...(imported.ui || {}) }
           };
           quarantineMisreadPriceRows(state);
@@ -2071,7 +2213,8 @@ function doGet(e) {
           symbol, price: quote.price, high: quote.high, low: quote.low, volume: quote.volume,
           changePct: Number.isFinite(quote.prevClose) && quote.prevClose > 0
             ? (quote.price / quote.prevClose - 1) * 100 : undefined,
-          quoteTime: quote.time
+          quoteTime: quote.time,
+          volumeBars: Array.isArray(quote.volumeBars) ? quote.volumeBars : []
         };
       }));
     }
@@ -2162,12 +2305,14 @@ function doGet(e) {
           if (!isNaN(vol) && vol >= 0) stk.volume = vol;
           stk.quoteSource = useRelay ? 'YAHOO / APPS SCRIPT' : 'GOOGLE SHEET (DELAYED)';
           stk.quoteTime = r.quoteTime || null;
+          stk.volumeBars = useRelay && Array.isArray(r.volumeBars) ? r.volumeBars : [];
           stk.lastReceivedAt = new Date().toISOString();
           const series = stk.intradaySeries || [];
           if (!series.length || series[series.length - 1] !== stk.price) {
             stk.intradaySeries = [...series.slice(-29), stk.price];
           }
           updatedCount++;
+          processVolumeAlert(sym);
         }
         if (!updatedCount) throw new Error('No valid quotes returned. Check Sheet1 headers (Symbol, Price) and numeric prices.');
 
@@ -2417,6 +2562,8 @@ function doGet(e) {
 
     function setupAutoRefreshTimer() {
       if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+      if (freshnessTimer) clearInterval(freshnessTimer);
+      freshnessTimer = setInterval(() => renderAll(), 30000);
       const sec = Number(state.refreshSeconds) || 0;
       if (sec > 0) {
         autoRefreshTimer = setInterval(() => {
@@ -2762,6 +2909,12 @@ function doGet(e) {
       document.getElementById('ohlcHigh').textContent = formatINR(stk.high);
       document.getElementById('ohlcLow').textContent = formatINR(stk.low);
       document.getElementById('ohlcVol').textContent = formatVolume(stk.volume);
+      document.getElementById('volumeAlertsEnabled').checked = state.volumeAlerts.enabled;
+      document.getElementById('volumeSurgeStatus').textContent = state.volumeAlerts.enabled
+        ? evaluateVolumeSurge(stk).reason : 'Volume alerts are paused.';
+      document.getElementById('volumeAlertList').textContent = state.volumeAlerts.history
+        .filter(item => item.symbol === sym).slice(0, 3)
+        .map(item => `${new Date(item.time).toLocaleString('en-IN')} - ${item.ratio.toFixed(2)}x ${item.direction}`).join(' | ');
       document.getElementById('techSL').textContent = formatINR(stk.stopLoss);
       document.getElementById('techEma20').textContent = formatINR(stk.ema20);
       document.getElementById('techEma50').textContent = formatINR(stk.ema50);
@@ -2778,7 +2931,9 @@ function doGet(e) {
       document.getElementById('decisionDirective').textContent = sig.directive;
 
       const rrBadge = document.getElementById('rrBadge');
-      rrBadge.textContent = sig.rrRatio > 0 ? `R:R ${sig.rrRatio} : 1` : 'SL BREACHED';
+      rrBadge.textContent = sig.dataWarnings.length ? 'R:R UNVERIFIED'
+        : sig.fallingKnife ? 'SL REACHED'
+        : sig.rrRatio > 0 ? `R:R ${sig.rrRatio.toFixed(1)} : 1` : 'NO UPSIDE TO T1';
       rrBadge.className = 'badge ' + (sig.rrRatio >= 2 ? 'badge-emerald' : (sig.rrRatio > 0 ? 'badge-amber' : 'badge-rose'));
 
       document.getElementById('pillarsGrid').innerHTML = sig.pillars.map(pl => {
@@ -2815,7 +2970,7 @@ function doGet(e) {
                   <div style="display:flex; gap:5px; align-items:center;">
                     <span class="badge badge-sky">Tier ${n.tier}</span>
                     <span class="badge ${scCls}">${n.score >= 0 ? '+' : ''}${n.score} pts</span>
-                    <span class="mono text-muted" style="font-size:10px;">${escapeHtml(n.date || '')}</span>
+                    <span class="mono text-muted" style="font-size:10px;">${escapeHtml(n.date || '')} • ${isCurrentManualNews(n) ? 'MANUAL / NOT LIVE' : 'REFERENCE OR EXPIRED / NOT SCORED'}</span>
                   </div>
                   <div style="display:flex; gap:4px;">
                     <button class="btn-secondary btn-xs" onclick="toggleNewsMute('${escapeHtml(n.id)}')">${n.muted ? 'Unmute' : 'Mute'}</button>
