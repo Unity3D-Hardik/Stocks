@@ -26,6 +26,36 @@ GOOGLEFINANCE can be delayed by up to 20 minutes. Faster dashboard polling or
 Sheet recalculation does not guarantee newer quotes. The header reports when
 data was received, not a guaranteed real-time market tick.
 
+## Consistent data across browsers and Live Server
+
+`file:`, `http://127.0.0.1:5500`, `http://localhost:5500`, and hosted URLs have
+separate browser storage. Settings, local-only trades and manual overrides do
+not transfer between them. Quotes can also differ temporarily between polls.
+
+Fresh dashboards start with no transactions and zero cash until real data is
+loaded. The old built-in reference holding is replaced only when a validated
+Sheet trade represents that same holding. Its original is retained in
+`supersededReferenceTrades` in **Export JSON**; other local trades are kept.
+
+For the same cash balance everywhere, select **Shared Sheet** as the cash source
+(the default) and create a `PortfolioConfig` tab:
+
+| Key | Value |
+| --- | --- |
+| CashReserve | your current numeric cash balance |
+
+Use the exact headers `Key` and `Value` and one `CashReserve` row; zero is valid.
+Each sync reads this value without deducting imported trades again. Missing or
+invalid configuration keeps the last known balance and reports a warning.
+Edit shared cash in the Sheet, not the dashboard. Logging a new trade does not
+write cash: update `CashReserve` separately after purchases/sales. Choose
+**This browser only** to keep using local cash editing and deductions.
+
+Use the same Sheet and sync mode on every origin. Merge mode preserves
+browser-only trades; those trades reach other browsers only after they are
+added to the Sheet. Use JSON Export/Import to move other browser-specific
+settings, or select Sheet-is-Master only when the Sheet contains the full ledger.
+
 ## Optional Apps Script relay
 
 Copy the script from **Sheet Sync Setup** to the Sheet's **Extensions > Apps

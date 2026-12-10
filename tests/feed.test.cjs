@@ -15,7 +15,7 @@ const tradesTable = (rows = []) => ({
   rows: rows.map(row => ({ c: row.map(v => ({ v })) }))
 });
 
-function dashboard() {
+function dashboard({ seed = true } = {}) {
   const elements = new Map();
   const storage = new Map();
   const context = vm.createContext({
@@ -37,6 +37,11 @@ function dashboard() {
   vm.runInContext(script, context);
   vm.runInContext(`
     state = createDefaultState();
+    state.sheetConfig.cashSource = 'local';
+    if (${seed}) state.trades = [{
+      id:'tr_init_rel_1', date:'2026-12-09', symbol:'RELIANCE', action:'BUY',
+      qty:10, price:100, notes:'Existing position (213 + 155 averaged)', source:'local'
+    }];
     renderAll = () => {};
     showToast = (message, isError) => { globalThis.lastToast = {message, isError}; };
   `, context);
@@ -76,7 +81,7 @@ test('malformed historical price imports are quarantined persistently without lo
   `);
   assert.equal(app.run('state.trades.length'), 2);
   assert.equal(app.run('state.quarantinedTrades.length'), 1);
-  assert.equal(app.run('computeHoldingsFromLedger().totalInvested'), 368 * 1353.65 + 2 * 1283);
+  assert.equal(app.run('computeHoldingsFromLedger().totalInvested'), 10 * 100 + 2 * 1283);
   app.run('saveState(); state = loadState();');
   assert.equal(app.run('state.quarantinedTrades.length'), 1);
   assert.equal(app.run('state.trades.length'), 2);
@@ -108,6 +113,88 @@ test('empty master Trades remains empty after reload', async () => {
   await app.run('syncFromGoogleSheet()');
   app.run('state = loadState();');
   assert.equal(app.run('state.trades.length'), 0);
+});
+
+test('a fresh browser imports only real Sheet trades, without a starter holding', async () => {
+  const app = dashboard({ seed: false });
+  app.context.fetchGvizSheet = async (_, tab) => tab === 'Sheet1'
+    ? priceTable(1283)
+    : tradesTable([
+      ['2026-12-10', 'RELIANCE', 'BUY', 10, 100],
+      ['2026-12-10', 'RELIANCE', 'BUY', 5, 120]
+    ]);
+  await app.run('syncFromGoogleSheet()');
+  app.run('state = loadState();');
+  await app.run('syncFromGoogleSheet()');
+  assert.equal(app.run('computeHoldingsFromLedger().bySymbol.RELIANCE.qty'), 15);
+  assert.equal(app.run('computeHoldingsFromLedger().totalInvested'), 1600);
+});
+
+test('legacy starter duplicated by Sheet opening balance is replaced without removing real local trades', async () => {
+  const app = dashboard();
+  app.run(`state.trades.push({
+    id:'tr_real', date:'2026-12-09', symbol:'RELIANCE', action:'BUY',
+    qty:10, price:100, notes:'Real local purchase', source:'local'
+  });`);
+  app.context.fetchGvizSheet = async (_, tab) => tab === 'Sheet1'
+    ? priceTable(1283) : tradesTable([['2026-12-10', 'RELIANCE', 'BUY', 10, 100]]);
+  await app.run('syncFromGoogleSheet()');
+  await app.run('syncFromGoogleSheet()');
+  assert.equal(app.run('computeHoldingsFromLedger().bySymbol.RELIANCE.qty'), 20);
+  assert.equal(app.run('state.trades.some(t => t.id === "tr_real")'), true);
+  assert.equal(app.run('state.supersededReferenceTrades.length'), 1);
+  app.run('state = loadState();');
+  assert.equal(app.run('state.trades.length'), 2);
+});
+
+test('shared cash is read identically by separate browser states and does not change when trades merge', async () => {
+  for (const seed of [true, false]) {
+    const app = dashboard({ seed });
+    app.run("state.sheetConfig.cashSource = 'sheet'; state.cashReserve = 999;");
+    app.context.fetchGvizSheet = async (_, tab) => tab === 'Sheet1' ? priceTable(1283)
+      : tab === 'Trades' ? tradesTable([['2026-12-10', 'RELIANCE', 'BUY', 10, 100]])
+      : { cols: [{ label: 'Key' }, { label: 'Value' }],
+          rows: [{ c: [{ v: 'CashReserve' }, { v: 12345 }] }] };
+    await app.run('syncFromGoogleSheet()');
+    app.run('state = loadState();');
+    await app.run('syncFromGoogleSheet()');
+    assert.equal(app.run('state.cashReserve'), 12345);
+    assert.equal(app.run('computeHoldingsFromLedger().bySymbol.RELIANCE.qty'), 10);
+  }
+});
+
+test('invalid shared cash keeps the last balance and reports an error; zero is valid', async () => {
+  const app = dashboard();
+  app.run("state.sheetConfig.cashSource = 'sheet'; state.cashReserve = 500;");
+  let value = '';
+  app.context.fetchGvizSheet = async (_, tab) => tab === 'Sheet1' ? priceTable(1283)
+    : tab === 'Trades' ? tradesTable()
+    : { cols: [{ label: 'Key' }, { label: 'Value' }],
+        rows: [{ c: [{ v: 'CashReserve' }, { v: value }] }] };
+  for (value of ['', ' ', -1, 'not a balance']) {
+    await app.run('syncFromGoogleSheet()');
+    assert.equal(app.run('state.cashReserve'), 500);
+    assert.match(app.element('syncStatusText').textContent, /Cash not synced/);
+  }
+  value = 0;
+  await app.run('syncFromGoogleSheet()');
+  assert.equal(app.run('state.cashReserve'), 0);
+  assert.doesNotMatch(app.element('syncStatusText').textContent, /Cash not synced/);
+});
+
+test('new trades change local cash only when shared cash is not selected', () => {
+  const app = dashboard();
+  app.run(`
+    state.cashReserve = 1000;
+    state.sheetConfig.cashSource = 'sheet';
+    commitTrade({id:'buy1',date:'2026-12-10',symbol:'RELIANCE',action:'BUY',qty:1,price:100}, true);
+  `);
+  assert.equal(app.run('state.cashReserve'), 1000);
+  app.run(`
+    state.sheetConfig.cashSource = 'local';
+    commitTrade({id:'buy2',date:'2026-12-10',symbol:'RELIANCE',action:'BUY',qty:1,price:100}, true);
+  `);
+  assert.equal(app.run('state.cashReserve'), 900);
 });
 
 test('empty quotes and network failures cannot pass connection tests using cached prices', async () => {

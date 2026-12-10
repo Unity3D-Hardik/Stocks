@@ -444,7 +444,7 @@
       <div class="kpi-box">
         <div class="kpi-label">Available Cash Reserve</div>
         <div id="portCashReserve" class="kpi-value mono text-emerald">₹2,00,000.00</div>
-        <div class="kpi-meta">Deployable Capital</div>
+        <div id="portCashSource" class="kpi-meta">Cash not synced</div>
       </div>
       <div class="kpi-box">
         <div class="kpi-label">Realized P&amp;L (Closed)</div>
@@ -762,6 +762,7 @@
         <input type="checkbox" id="trDeductCash" checked onchange="updateTradeImpactPreview()" />
         <span>Adjust Available Cash Reserve automatically (Deduct on BUY / Credit on SELL)</span>
       </label>
+      <div id="tradeCashHelp" class="card-sub"></div>
 
       <!-- LIVE IMPACT PREVIEW BOX -->
       <div class="impact-preview" id="tradeImpactBox">
@@ -817,6 +818,14 @@
           </div>
         </div>
         <div class="form-grid">
+          <div class="field">
+            <label for="cashSourceSelect">Cash source</label>
+            <select id="cashSourceSelect">
+              <option value="sheet">Shared Sheet (PortfolioConfig tab)</option>
+              <option value="local">This browser only</option>
+            </select>
+            <span class="card-sub">For shared cash, use PortfolioConfig headers Key, Value and a CashReserve row. Edit that balance in the Sheet; trade imports do not deduct it again.</span>
+          </div>
           <div class="field">
             <label>Trades Tab Sync Mode</label>
             <select id="sheetSyncModeSelect">
@@ -940,6 +949,7 @@ function doGet(e) {
         <div class="field"><label>Target 1 / Resistance (₹)</label><input type="number" id="edStockT1" step="0.5" /></div>
         <div class="field"><label>Target 2 / Extended (₹)</label><input type="number" id="edStockT2" step="0.5" /></div>
       </div>
+      <div id="editCashHelp" class="card-sub"></div>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button class="btn-secondary" onclick="closeModal('editCashModal')">Cancel</button>
         <button class="btn-primary" onclick="saveCashAndLevels()">Save Changes</button>
@@ -970,11 +980,12 @@ function doGet(e) {
       ];
       return {
         activeSymbol: 'RELIANCE',
-        cashReserve: 200000,
+        cashReserve: 0,
         refreshSeconds: 30,
         sheetConfig: {
           sheetId: '1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do',
           syncMode: 'merge', // 'merge' or 'mirror'
+          cashSource: 'sheet',
           priceFeed: 'sheet',
           quoteAppUrl: '',
           webAppUrl: ''
@@ -990,18 +1001,7 @@ function doGet(e) {
           ledgerFilter: 'ALL'
         },
         lastSavedTrade: null,
-        trades: [
-          {
-            id: 'tr_init_rel_1',
-            date: '2026-12-09',
-            symbol: 'RELIANCE',
-            action: 'BUY',
-            qty: 368,
-            price: 1353.65,
-            notes: 'Existing position (213 + 155 averaged)',
-            source: 'local'
-          }
-        ],
+        trades: [],
         stocks: {
           RELIANCE: {
             symbol: 'RELIANCE',
@@ -1128,6 +1128,10 @@ function doGet(e) {
       ];
       portfolio.trades = portfolio.trades.filter(t => !badIds.has(t.id));
       console.warn(`Excluded ${badRows.length} price rows incorrectly imported as trades; retained in quarantinedTrades.`);
+    }
+
+    function usesSheetCash() {
+      return state.sheetConfig.cashSource === 'sheet' && !!state.sheetConfig.sheetId;
     }
 
     // =========================================================================
@@ -1264,7 +1268,11 @@ function doGet(e) {
       document.getElementById('trNotes').value = '';
       document.getElementById('trNewSL').value = '';
       document.getElementById('trNewT1').value = '';
-      document.getElementById('trDeductCash').checked = true;
+      document.getElementById('trDeductCash').checked = !usesSheetCash();
+      document.getElementById('trDeductCash').disabled = usesSheetCash();
+      document.getElementById('tradeCashHelp').textContent = usesSheetCash()
+        ? 'Cash is shared from PortfolioConfig. Update CashReserve in the Sheet after a purchase or sale; this form does not write cash.'
+        : 'Cash changes are saved in this browser only.';
 
       // Populate datalist of known symbols
       const dl = document.getElementById('existingSymbolsList');
@@ -1279,6 +1287,10 @@ function doGet(e) {
     function openEditCashModal() {
       const stk = state.stocks[state.activeSymbol];
       document.getElementById('edGlobalCash').value = Math.round(state.cashReserve);
+      document.getElementById('edGlobalCash').readOnly = usesSheetCash();
+      document.getElementById('editCashHelp').textContent = usesSheetCash()
+        ? 'Shared cash is read-only here. Edit CashReserve in the PortfolioConfig Sheet tab, then click Sync Now.'
+        : 'Cash changes are saved in this browser only.';
       document.getElementById('edStockSL').value = stk ? stk.stopLoss : 0;
       document.getElementById('edStockT1').value = stk ? stk.target1 : 0;
       document.getElementById('edStockT2').value = stk ? stk.target2 : 0;
@@ -1291,7 +1303,7 @@ function doGet(e) {
       const newT1 = parseFloat(document.getElementById('edStockT1').value);
       const newT2 = parseFloat(document.getElementById('edStockT2').value);
 
-      if (!isNaN(newCash) && newCash >= 0) {
+      if (!usesSheetCash() && !isNaN(newCash) && newCash >= 0) {
         state.cashReserve = newCash;
         if (state.ui.deployCash > newCash) state.ui.deployCash = newCash;
       }
@@ -1304,7 +1316,9 @@ function doGet(e) {
       saveState();
       renderAll();
       closeModal('editCashModal');
-      showToast('Cash reserve and technical levels updated.');
+      showToast(usesSheetCash()
+        ? 'Technical levels updated. Shared cash is managed in PortfolioConfig.'
+        : 'Cash reserve and technical levels updated.');
     }
 
     // =========================================================================
@@ -1676,7 +1690,7 @@ function doGet(e) {
       const action = document.getElementById('trAction').value;
       const qty = Math.max(0, parseInt(document.getElementById('trQty').value, 10) || 0);
       const price = Math.max(0, parseFloat(document.getElementById('trPrice').value) || 0);
-      const deductCash = document.getElementById('trDeductCash').checked;
+      const deductCash = document.getElementById('trDeductCash').checked && !usesSheetCash();
 
       const isNewStock = symRaw && !state.stocks[symRaw];
       document.getElementById('newStockExtraFields').style.display = isNewStock ? 'grid' : 'none';
@@ -1722,7 +1736,7 @@ function doGet(e) {
       const price = parseFloat(document.getElementById('trPrice').value) || 0;
       const date = document.getElementById('trDate').value || new Date().toISOString().slice(0, 10);
       const notes = (document.getElementById('trNotes').value || '').trim();
-      const deductCash = document.getElementById('trDeductCash').checked;
+      const deductCash = document.getElementById('trDeductCash').checked && !usesSheetCash();
       const newSL = parseFloat(document.getElementById('trNewSL').value) || null;
       const newT1 = parseFloat(document.getElementById('trNewT1').value) || null;
 
@@ -1751,7 +1765,7 @@ function doGet(e) {
 
     function commitTrade(trade, adjustCash) {
       state.trades.push(trade);
-      if (adjustCash) {
+      if (adjustCash && !usesSheetCash()) {
         const val = trade.qty * trade.price;
         if (trade.action === 'BUY') {
           state.cashReserve = Math.max(0, state.cashReserve - val);
@@ -1782,6 +1796,7 @@ function doGet(e) {
       const totalVal = (trade.qty * trade.price).toFixed(2);
       title.textContent = `Logged: ${trade.action} ${trade.qty} ${trade.symbol} @ ${formatINR(trade.price)}`;
       preview.textContent = `${trade.date}  |  ${trade.symbol}  |  ${trade.action}  |  ${trade.qty}  |  ${trade.price}  |  ${totalVal}  |  ${trade.notes || '-'}`;
+      if (usesSheetCash()) preview.textContent += ' | Update CashReserve in PortfolioConfig separately.';
       openBtn.style.display = state.sheetConfig.sheetId ? 'inline-flex' : 'none';
       bar.style.display = 'flex';
     }
@@ -1913,7 +1928,12 @@ function doGet(e) {
           if (!imported || !Array.isArray(imported.trades)) {
             throw new Error('Invalid backup format.');
           }
-          state = { ...createDefaultState(), ...imported };
+          const defaults = createDefaultState();
+          state = {
+            ...defaults, ...imported,
+            sheetConfig: { ...defaults.sheetConfig, ...(imported.sheetConfig || {}) },
+            ui: { ...defaults.ui, ...(imported.ui || {}) }
+          };
           quarantineMisreadPriceRows(state);
           saveState();
           renderAll();
@@ -1967,6 +1987,7 @@ function doGet(e) {
       document.getElementById('sheetSyncModeSelect').value = state.sheetConfig.syncMode || 'merge';
       document.getElementById('webAppUrlInput').value = state.sheetConfig.webAppUrl || '';
       document.getElementById('priceFeedSelect').value = state.sheetConfig.priceFeed || 'sheet';
+      document.getElementById('cashSourceSelect').value = state.sheetConfig.cashSource || 'sheet';
       document.getElementById('quoteAppUrlInput').value = state.sheetConfig.quoteAppUrl || '';
       document.getElementById('sheetReadStatus').textContent = state.sheetConfig.sheetId
         ? `Linked Sheet ID: ${state.sheetConfig.sheetId}`
@@ -2063,7 +2084,7 @@ function doGet(e) {
       // If Google Sheets returned header names inside row 0 instead of cols.label
       let headers = cols;
       let dataRows = rows;
-      const hasNamedCols = cols.some(c => /(symbol|price|date|qty|action)/.test(c));
+      const hasNamedCols = cols.some(c => /(symbol|price|date|qty|action|^key$|^value$)/.test(c));
       if (!hasNamedCols && rows.length > 0) {
         headers = rows[0].map(v => String(v || '').trim().toLowerCase());
         dataRows = rows.slice(1);
@@ -2207,6 +2228,19 @@ function doGet(e) {
               state.trades = sheetTrades;
               tradesImported = sheetTrades.length;
             } else {
+              const referenceTrades = state.trades.filter(t =>
+                t.id === 'tr_init_rel_1' && t.source === 'local' &&
+                t.notes === 'Existing position (213 + 155 averaged)' &&
+                sheetTrades.some(st => st.symbol === t.symbol && st.action === t.action &&
+                  st.qty === t.qty && st.price === t.price)
+              );
+              if (referenceTrades.length) {
+                state.supersededReferenceTrades = [
+                  ...(state.supersededReferenceTrades || []), ...referenceTrades
+                ];
+                state.trades = state.trades.filter(t => !referenceTrades.includes(t));
+                console.warn('Replaced built-in reference holding with its Sheet trade; original retained in supersededReferenceTrades.');
+              }
               const existingKeys = new Set(state.trades.map(t => `${t.date}|${t.symbol}|${t.action}|${t.qty}|${Number(t.price).toFixed(2)}`));
               for (const st of sheetTrades) {
                 const k = `${st.date}|${st.symbol}|${st.action}|${st.qty}|${Number(st.price).toFixed(2)}`;
@@ -2223,6 +2257,23 @@ function doGet(e) {
           console.warn('Optional Trades sync failed:', err);
         }
 
+        let cashWarning = '';
+        if (usesSheetCash()) try {
+          const cashTable = await fetchGvizSheet(sheetId, 'PortfolioConfig');
+          if (version !== syncVersion) return false;
+          requireSheetColumns(cashTable, ['key', 'value'], 'PortfolioConfig');
+          const balances = parseGvizRows(cashTable).filter(r => String(r.key).trim().toLowerCase() === 'cashreserve');
+          if (balances.length !== 1 || !Number.isFinite(balances[0].value) || balances[0].value < 0) {
+            throw new Error('PortfolioConfig must have one CashReserve row with a non-negative numeric Value.');
+          }
+          state.cashReserve = balances[0].value;
+          state.cashReceivedAt = new Date().toISOString();
+          state.ui.deployCash = Math.min(state.ui.deployCash, state.cashReserve);
+        } catch (err) {
+          cashWarning = `; Cash not synced: ${err.message}`;
+          console.warn('Shared cash sync failed:', err);
+        }
+
         if (version !== syncVersion) return false;
         saveState();
         renderAll();
@@ -2231,8 +2282,9 @@ function doGet(e) {
         const quoteTimes = priceRows.map(r => Date.parse(r.quoteTime)).filter(Number.isFinite);
         const providerTime = quoteTimes.length
           ? ` • Oldest quote: ${new Date(Math.min(...quoteTimes)).toLocaleString('en-IN')}` : ' • GOOGLEFINANCE may be delayed up to 20 min';
-        setSyncStatus(!tradesWarning, `CONNECTED • Received ${timeStr} (${updatedCount} quotes${tradesImported ? `, +${tradesImported} trades` : ''})${providerTime}${tradesWarning}`);
-        if (isManual) showToast(`Received ${updatedCount} quote(s).${tradesWarning}`, !!tradesWarning);
+        const warnings = tradesWarning + cashWarning;
+        setSyncStatus(!warnings, `CONNECTED • Received ${timeStr} (${updatedCount} quotes${tradesImported ? `, +${tradesImported} trades` : ''})${providerTime}${warnings}`);
+        if (isManual) showToast(`Received ${updatedCount} quote(s).${warnings}`, !!warnings);
         return true;
       } catch (err) {
         if (version === syncVersion) {
@@ -2274,6 +2326,7 @@ function doGet(e) {
       state.sheetConfig.sheetId = id;
       state.sheetConfig.priceFeed = priceFeed;
       state.sheetConfig.quoteAppUrl = quoteAppUrl;
+      state.sheetConfig.cashSource = document.getElementById('cashSourceSelect').value;
       state.sheetConfig.syncMode = document.getElementById('sheetSyncModeSelect').value;
       saveState();
 
@@ -2617,8 +2670,9 @@ function doGet(e) {
       const holdings = computeHoldingsFromLedger();
       const recoveryNotice = document.getElementById('tradeRecoveryNotice');
       const recoveredCount = Array.isArray(state.quarantinedTrades) ? state.quarantinedTrades.length : 0;
-      recoveryNotice.style.display = recoveredCount ? 'block' : 'none';
-      recoveryNotice.textContent = `${recoveredCount} malformed Sheet price row(s) excluded from holdings. Your real trades were kept. Export JSON retains excluded rows under quarantinedTrades for review.`;
+      const referenceCount = Array.isArray(state.supersededReferenceTrades) ? state.supersededReferenceTrades.length : 0;
+      recoveryNotice.style.display = recoveredCount || referenceCount ? 'block' : 'none';
+      recoveryNotice.textContent = `${recoveredCount} malformed Sheet price row(s) excluded; ${referenceCount} built-in reference holding(s) replaced by Sheet trades. Real trades were kept. Export JSON retains originals under quarantinedTrades / supersededReferenceTrades for review.`;
       const sym = state.activeSymbol;
       const stk = ensureStockExists(sym, 100);
       const hold = holdings.bySymbol[sym] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
@@ -2644,6 +2698,9 @@ function doGet(e) {
       pctEl.className = 'kpi-meta mono ' + (holdings.totalUnrealizedPnl >= 0 ? 'text-emerald' : 'text-rose');
 
       document.getElementById('portCashReserve').textContent = formatINR(state.cashReserve);
+      document.getElementById('portCashSource').textContent = usesSheetCash()
+        ? (state.cashReceivedAt ? 'Shared cash: PortfolioConfig (last received value)' : 'Cash not synced yet: PortfolioConfig')
+        : 'Cash saved in this browser only';
       const realEl = document.getElementById('portRealizedPnl');
       realEl.textContent = formatSignedINR(holdings.totalRealizedPnl, 2);
       realEl.className = 'kpi-value mono ' + (holdings.totalRealizedPnl > 0 ? 'text-emerald' : (holdings.totalRealizedPnl < 0 ? 'text-rose' : 'text-muted'));
