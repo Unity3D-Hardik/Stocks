@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>₹1,297.00 RELIANCE | NSE Two-Way Sheet Terminal v5.0</title>
+  <style>
+    :root {
+      --bg-canvas: #0b1120;
+      --bg-card: #111827;
+      --bg-elevated: #0f172a;
+      --bg-input: #070d19;
+      --border: #1f2937;
+      --border-light: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --emerald: #10b981;
+      --emerald-bg: rgba(16, 185, 129, 0.14);
+      --rose: #f43f5e;
+      --rose-bg: rgba(244, 63, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --sky: #38bdf8;
+      --sky-bg: rgba(56, 189, 248, 0.14);
+      --purple: #a855f7;
+      --purple-bg: rgba(168, 85, 247, 0.14);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      line-height: 1.45;
+      min-height: 100vh;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .container { max-width: 1440px; margin: 0 auto; padding: 0 14px; }
+
+    /* Top Sync Bar */
+    .sync-bar {
+      background: #060a14;
+      border-bottom: 1px solid var(--border);
+      padding: 8px 0;
+      font-size: 12px;
+    }
+    .sync-bar-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .status-group, .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pulse-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .pulse-green { background: var(--emerald); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); animation: pulseG 1.8s infinite; }
+    .pulse-amber { background: var(--amber); box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); animation: pulseA 2s infinite; }
+    @keyframes pulseG { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); } 70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); } 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); } }
+    @keyframes pulseA { 0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); } 70% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0); } 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); } }
+
+    .quick-price-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-sm);
+      padding: 2px 4px 2px 8px;
+    }
+    .quick-price-box input {
+      width: 78px;
+      border: none;
+      background: transparent;
+      padding: 3px 2px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--text-main);
+    }
+
+    /* Sticky Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(11, 17, 32, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #10b981, #38bdf8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 13px;
+      color: #05131a;
+      flex-shrink: 0;
+    }
+    .brand-title { font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); }
+
+    /* Badges & Buttons */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-emerald { background: var(--emerald-bg); color: var(--emerald); border-color: rgba(16, 185, 129, 0.35); }
+    .badge-rose { background: var(--rose-bg); color: var(--rose); border-color: rgba(244, 63, 94, 0.35); }
+    .badge-amber { background: var(--amber-bg); color: var(--amber); border-color: rgba(245, 158, 11, 0.35); }
+    .badge-sky { background: var(--sky-bg); color: var(--sky); border-color: rgba(56, 189, 248, 0.35); }
+    .badge-purple { background: var(--purple-bg); color: var(--purple); border-color: rgba(168, 85, 247, 0.35); }
+    .badge-muted { background: #1e293b; color: var(--text-muted); border-color: var(--border-light); }
+
+    select, input[type="text"], input[type="number"], input[type="date"], textarea {
+      background: var(--bg-input);
+      color: var(--text-main);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+    }
+    select:focus, input:focus, textarea:focus { border-color: var(--sky); }
+
+    button {
+      cursor: pointer;
+      font-family: inherit;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    .btn-primary { background: var(--emerald); color: #052e16; font-weight: 800; }
+    .btn-primary:hover { background: #059669; color: #fff; }
+    .btn-secondary { background: #1e293b; color: var(--text-main); border-color: var(--border-light); }
+    .btn-secondary:hover { background: #29364a; }
+    .btn-sky { background: var(--sky-bg); color: var(--sky); border-color: rgba(56, 189, 248, 0.4); }
+    .btn-sky:hover { background: var(--sky); color: #08121e; }
+    .btn-amber { background: var(--amber-bg); color: var(--amber); border-color: rgba(245, 158, 11, 0.4); }
+    .btn-amber:hover { background: var(--amber); color: #0b1120; }
+    .btn-danger { background: var(--rose-bg); color: var(--rose); border-color: rgba(244, 63, 94, 0.4); }
+    .btn-danger:hover { background: var(--rose); color: #fff; }
+    .btn-xs { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
+
+    /* Range Slider */
+    input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; background: transparent; cursor: pointer; }
+    input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: #1e293b; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; margin-top: -5px; width: 16px; height: 16px; border-radius: 50%; background: var(--emerald); border: 2px solid #0b1120; }
+
+    /* Post-Save Copy-to-Sheet Banner */
+    #postSaveBar {
+      display: none;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.5);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* Layout Grid & Cards */
+    main { padding: 16px 0 36px; display: flex; flex-direction: column; gap: 16px; }
+    .grid-12 { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+    .col-12 { grid-column: span 12; }
+    .col-7 { grid-column: span 7; }
+    .col-6 { grid-column: span 6; }
+    .col-5 { grid-column: span 5; }
+    @media (max-width: 1024px) { .col-7, .col-6, .col-5 { grid-column: span 12; } }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+    .card-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+    .kpi-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .kpi-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    @media (max-width: 900px) { .kpi-grid-5 { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 720px) { .kpi-grid-4 { grid-template-columns: repeat(2, 1fr); } }
+
+    .kpi-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kpi-label { font-size: 11px; color: var(--text-muted); }
+    .kpi-value { font-size: 17px; font-weight: 800; margin-top: 3px; }
+    .kpi-meta { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+
+    /* Tables */
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { background: var(--bg-elevated); color: var(--text-muted); font-size: 11px; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    tr.holding-row { cursor: pointer; transition: background 0.12s ease; }
+    tr.holding-row:hover { background: rgba(56, 189, 248, 0.08); }
+    tr.holding-row.active-row { background: rgba(16, 185, 129, 0.10); border-left: 3px solid var(--emerald); }
+
+    .text-right { text-align: right; }
+    .text-emerald { color: var(--emerald); }
+    .text-rose { color: var(--rose); }
+    .text-amber { color: var(--amber); }
+    .text-sky { color: var(--sky); }
+    .text-muted { color: var(--text-muted); }
+
+    /* Decision Banner */
+    .decision-banner { border-radius: var(--radius); padding: 14px; border: 2px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .decision-buy { background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.55); }
+    .decision-staggered { background: rgba(56, 189, 248, 0.10); border-color: rgba(56, 189, 248, 0.55); }
+    .decision-hold { background: rgba(245, 158, 11, 0.10); border-color: rgba(245, 158, 11, 0.50); }
+    .decision-trim { background: rgba(168, 85, 247, 0.12); border-color: rgba(168, 85, 247, 0.55); }
+    .decision-sell { background: rgba(244, 63, 94, 0.12); border-color: rgba(244, 63, 94, 0.60); }
+
+    .pillars-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    @media (max-width: 640px) { .pillars-grid { grid-template-columns: 1fr; } }
+    .pillar-card { background: rgba(7, 13, 25, 0.78); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; }
+    .bar-track { height: 5px; background: #1e293b; border-radius: 999px; overflow: hidden; margin: 5px 0; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+
+    /* Dual Chart */
+    .chart-wrap { width: 100%; height: 325px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px; position: relative; overflow: hidden; }
+    canvas#levelsCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+    .chart-tooltip { position: absolute; pointer-events: none; background: rgba(15, 23, 42, 0.96); border: 1px solid var(--sky); border-radius: 7px; padding: 6px 9px; font-size: 11px; font-family: var(--font-mono); color: var(--text-main); display: none; z-index: 10; }
+    iframe#tvIframe { width: 100%; height: 100%; border: none; display: none; }
+
+    /* Tabs */
+    .mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .mode-btn { background: var(--bg-elevated); color: var(--text-muted); border: 1px solid var(--border); padding: 7px 6px; font-size: 11px; }
+    .mode-btn.active { background: var(--emerald-bg); color: var(--emerald); border-color: var(--emerald); font-weight: 700; }
+
+    /* News List */
+    .news-list { display: flex; flex-direction: column; gap: 9px; max-height: 410px; overflow-y: auto; padding-right: 3px; }
+    .news-card { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 11px; display: flex; flex-direction: column; gap: 6px; }
+    .news-card.muted { opacity: 0.45; }
+
+    /* Modals & Toast */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(5, 8, 15, 0.84); backdrop-filter: blur(4px); z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius); width: 100%; max-width: 680px; max-height: 92vh; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 25px 50px rgba(0, 0, 0, 0.75); }
+    .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    @media (max-width: 540px) { .form-grid { grid-template-columns: 1fr; } }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+
+    .impact-preview {
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: 10px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    pre.code-box {
+      background: #060a14;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: #cbd5e1;
+      overflow-x: auto;
+      white-space: pre;
+      max-height: 210px;
+    }
+
+    .info-banner {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+      color: #bae6fd;
+    }
+
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 80;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid var(--emerald);
+      border-radius: 9px;
+      padding: 10px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+      display: none;
+      max-width: 390px;
+    }
+
+    footer { border-top: 1px solid var(--border); padding: 16px 0 26px; font-size: 11px; color: var(--text-dim); text-align: center; }
+  </style>
+</head>
+<body>
+
+  <!-- Toast Notification -->
+  <div id="toast"></div>
+
+  <!-- TOP TWO-WAY SHEET SYNC BAR -->
+  <div class="sync-bar">
+    <div class="container sync-bar-inner">
+      <div class="status-group">
+        <span id="syncPulseDot" class="pulse-dot pulse-amber"></span>
+        <span id="syncStatusText" class="mono" style="font-weight:700; color:var(--amber);">LOCAL MODE • Connect Google Sheet for Two-Way Live Sync</span>
+        <button class="btn-sky btn-xs" onclick="openModal('sheetSyncModal')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9"/></svg>
+          Sheet Sync Setup
+        </button>
+        <div class="quick-price-box" title="Manual Price Override for Active Stock">
+          <span class="mono text-muted">₹</span>
+          <input type="number" id="quickPriceInput" step="0.05" placeholder="1297.00" />
+          <button class="btn-secondary btn-xs" onclick="applyQuickManualPrice()">Set</button>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <select id="refreshIntervalSelect" aria-label="Auto-sync interval">
+          <option value="15">Auto: 15s</option>
+          <option value="30" selected>Auto: 30s</option>
+          <option value="60">Auto: 60s</option>
+          <option value="0">Auto: Paused</option>
+        </select>
+        <button class="btn-primary btn-xs" onclick="syncFromGoogleSheet(true)">Sync Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN STICKY HEADER -->
+  <header>
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-logo">NSE</div>
+        <div>
+          <div class="brand-title">
+            NSE Live Portfolio &amp; Two-Way Sheet Terminal
+            <span class="badge badge-sky">v5.0</span>
+            <span id="headerActiveBadge" class="badge badge-emerald">RELIANCE</span>
+          </div>
+          <div class="brand-sub">Two-Way Google Sheet Sync (`Sheet1` + `Trades`) • Unified Ledger • 4-Pillar Signal Engine</div>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <button class="btn-primary" onclick="openAddTradeModal()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg>
+          + Buy / Add Stock
+        </button>
+        <button class="btn-secondary" onclick="openEditCashModal()">Edit Cash / SL</button>
+        <button class="btn-secondary" onclick="exportBackupJSON()">Export JSON</button>
+        <button class="btn-secondary" onclick="document.getElementById('importFileInput').click()">Import JSON</button>
+        <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="importBackupJSON(event)" />
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- POST-SAVE 1-CLICK COPY ROW FOR GOOGLE SHEET BAR -->
+    <div id="postSaveBar">
+      <div style="display:flex; flex-direction:column; gap:2px;">
+        <div id="postSaveTitle" style="font-size:13px; font-weight:700; color:var(--emerald);">Trade Logged to Portfolio &amp; Ledger!</div>
+        <div id="postSaveRowPreview" class="mono" style="font-size:11.5px; color:var(--text-muted);"></div>
+      </div>
+      <div class="controls-row">
+        <button class="btn-primary btn-xs" onclick="copyLastTradeRowForSheet()">1-Click Copy Row for Google Sheet</button>
+        <button id="openLinkedSheetBtn" class="btn-sky btn-xs" style="display:none;" onclick="openLinkedGoogleSheet()">Open Linked Google Sheet</button>
+        <button class="btn-secondary btn-xs" onclick="document.getElementById('postSaveBar').style.display='none'">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- SECTION 1: OVERALL PORTFOLIO SUMMARY STRIP -->
+    <section class="kpi-grid-5">
+      <div class="kpi-box">
+        <div class="kpi-label">Total Invested (All Stocks)</div>
+        <div id="portTotalInvested" class="kpi-value mono">₹4,98,143.20</div>
+        <div id="portHoldingsCount" class="kpi-meta mono">1 Active Holding</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Live Market Value</div>
+        <div id="portMarketValue" class="kpi-value mono">₹4,77,296.00</div>
+        <div id="portActiveMeta" class="kpi-meta mono">Active: RELIANCE</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Overall Unrealized P&amp;L</div>
+        <div id="portUnrealizedPnl" class="kpi-value mono text-rose">-₹20,847.20</div>
+        <div id="portUnrealizedPct" class="kpi-meta mono text-rose">-4.19%</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Available Cash Reserve</div>
+        <div id="portCashReserve" class="kpi-value mono text-emerald">₹2,00,000.00</div>
+        <div class="kpi-meta">Deployable Capital</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Realized P&amp;L (Closed)</div>
+        <div id="portRealizedPnl" class="kpi-value mono text-muted">₹0.00</div>
+        <div class="kpi-meta">From SELL Ledger Rows</div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: ALL HOLDINGS SWITCHER TABLE -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">All Holdings Portfolio Switcher</div>
+          <div class="card-sub">Click any stock row to inspect its 4-Pillar Signal, Chart, Averaging Simulator &amp; News</div>
+        </div>
+        <div class="controls-row">
+          <button class="btn-primary btn-xs" onclick="openAddTradeModal()">+ Buy / Add Stock</button>
+          <button class="btn-sky btn-xs" onclick="syncFromGoogleSheet(true)">Pull Sheet Prices &amp; Trades</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th class="text-right">Live LTP</th>
+              <th class="text-right">Day %</th>
+              <th class="text-right">Qty</th>
+              <th class="text-right">Weighted Avg</th>
+              <th class="text-right">Net Breakeven</th>
+              <th class="text-right">Unrealized P&amp;L</th>
+              <th>Signal</th>
+            </tr>
+          </thead>
+          <tbody id="holdingsTableBody" class="mono"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SECTION 3: ACTIVE STOCK QUOTE + 4-PILLAR SIGNAL ENGINE -->
+    <section class="grid-12">
+      <div class="card col-5">
+        <div class="card-header">
+          <div>
+            <div class="card-title">
+              <span id="activeStockTitle">RELIANCE</span> — Quote &amp; Technicals
+              <span id="quoteSourceBadge" class="badge badge-amber">LOCAL / REF</span>
+            </div>
+            <div class="card-sub" id="activeStockSub">Reliance Industries Ltd • NSE Equity</div>
+          </div>
+          <span id="fallingKnifePill" class="badge badge-rose" style="display:none;">FALLING KNIFE GUARD</span>
+        </div>
+
+        <div style="display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div id="livePriceDisplay" class="mono" style="font-size:34px; font-weight:800; letter-spacing:-0.6px;">₹1,297.00</div>
+            <div id="dayChangeDisplay" class="mono text-rose" style="font-size:12.5px; font-weight:700;">-2.11% Today</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="kpi-label">vs Weighted Avg</div>
+            <div id="vsAvgDisplay" class="mono text-rose" style="font-size:13px; font-weight:700;">-₹56.65 (-4.19%)</div>
+          </div>
+        </div>
+
+        <div class="kpi-grid-4" style="gap:8px;">
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Day High</div><div id="ohlcHigh" class="mono text-emerald" style="font-size:13px; font-weight:700;">₹1,323.50</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Day Low</div><div id="ohlcLow" class="mono text-rose" style="font-size:13px; font-weight:700;">₹1,296.10</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Volume</div><div id="ohlcVol" class="mono text-sky" style="font-size:13px; font-weight:700;">93.09L</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">Stop-Loss</div><div id="techSL" class="mono text-rose" style="font-size:13px; font-weight:700;">₹1,295.00</div></div>
+        </div>
+
+        <div class="kpi-grid-4" style="gap:8px;">
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">20-EMA</div><div id="techEma20" class="mono text-muted" style="font-size:12px; font-weight:700;">₹1,338.00</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">50-EMA</div><div id="techEma50" class="mono text-emerald" style="font-size:12px; font-weight:700;">₹1,305.50</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">100-EMA</div><div id="techEma100" class="mono text-sky" style="font-size:12px; font-weight:700;">₹1,297.80</div></div>
+          <div class="kpi-box" style="padding:8px;"><div class="kpi-label">200-EMA</div><div id="techEma200" class="mono text-amber" style="font-size:12px; font-weight:700;">₹1,319.10</div></div>
+        </div>
+
+        <div class="kpi-box" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <div style="font-size:12px; font-weight:700; color:var(--amber);">Binary Event Risk Gate</div>
+            <div id="eventGateText" style="font-size:11px; color:var(--text-muted);">SC KG-D6 Hearing Dec 11 (Caps buys to 50% staggered)</div>
+          </div>
+          <input type="checkbox" id="eventGateToggle" style="width:18px; height:18px; cursor:pointer;" />
+        </div>
+      </div>
+
+      <div class="col-7" style="display:flex; flex-direction:column; gap:14px;">
+        <div id="decisionBanner" class="decision-banner decision-staggered" style="height:100%;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--text-muted);">
+                4-Pillar Composite Signal Engine (-100 to +100)
+              </div>
+              <div id="decisionSignalText" style="font-size:20px; font-weight:800;">STAGGERED BUY (50% TRANCHE)</div>
+            </div>
+            <div style="background:rgba(7,13,25,0.85); border:1px solid var(--border-light); border-radius:9px; padding:6px 12px; text-align:right;">
+              <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Composite Score</div>
+              <div id="compositeScoreDisplay" class="mono" style="font-size:19px; font-weight:800;">+25 / 100</div>
+            </div>
+          </div>
+          <div id="decisionDirective" style="font-size:12.5px; color:var(--text-main); font-weight:500;"></div>
+          <div class="pillars-grid" id="pillarsGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: DUAL-MODE CHART + AVERAGING-DOWN & SCALED EXIT SIMULATOR -->
+    <section class="grid-12">
+      <div class="card col-6">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Dual-Mode Chart &amp; Portfolio Overlays</div>
+            <div class="card-sub">Switch between High-DPI Portfolio Levels Canvas and Live TradingView Chart</div>
+          </div>
+          <span id="rrBadge" class="badge badge-emerald">R:R 31.5 : 1</span>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          <button id="chartTabCanvas" class="mode-btn active" onclick="setChartMode('canvas')">Portfolio Levels Canvas</button>
+          <button id="chartTabTV" class="mode-btn" onclick="setChartMode('tv')">Live TradingView (BSE:RELIANCE)</button>
+        </div>
+
+        <div class="chart-wrap" id="chartContainer">
+          <canvas id="levelsCanvas"></canvas>
+          <div id="chartTooltip" class="chart-tooltip"></div>
+          <iframe id="tvIframe" title="TradingView Chart" allowtransparency="true" frameborder="0" scrolling="no"></iframe>
+        </div>
+
+        <div id="canvasLegend" style="display:flex; flex-wrap:wrap; gap:10px; font-size:11px; font-family:var(--font-mono); color:var(--text-muted);">
+          <span><span style="color:#f43f5e;">---</span> Avg / Stop-Loss</span>
+          <span><span style="color:#f59e0b;">---</span> Net BE / Post-Avg BE</span>
+          <span><span style="color:#38bdf8;">---</span> 200-EMA</span>
+          <span><span style="color:#10b981;">---</span> 50-EMA / 100-EMA</span>
+        </div>
+      </div>
+
+      <div class="card col-6">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Averaging-Down &amp; Scaled Exit Simulator</div>
+            <div class="card-sub">Buy 0.1186% • Sell 0.1036% • CDSL DP ₹15.93/sell • Optional 20% STCG</div>
+          </div>
+          <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:5px; cursor:pointer;">
+            <input type="checkbox" id="stcgToggle" />
+            <span>20% STCG Tax</span>
+          </label>
+        </div>
+
+        <div class="mode-tabs">
+          <button id="tabSplit" class="mode-btn active" onclick="setDeployMode('split')">50/50 Split</button>
+          <button id="tabSingle" class="mode-btn" onclick="setDeployMode('single')">100% @ Live</button>
+          <button id="tabCustom" class="mode-btn" onclick="setDeployMode('custom')">Custom Qty/Price</button>
+        </div>
+
+        <div id="sliderDeployBox" class="kpi-box" style="display:flex; flex-direction:column; gap:7px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:12px; font-weight:600;">Extra Capital to Deploy</span>
+            <span id="deployCashLabel" class="mono text-emerald" style="font-size:15px; font-weight:800;">₹2,00,000</span>
+          </div>
+          <input type="range" id="deployCashSlider" min="0" step="5000" />
+          <div id="splitPriceRow" style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted);">
+            <span>Tranche 2 Limit Price:</span>
+            <input type="number" id="splitDipInput" step="0.5" class="mono" style="width:92px; padding:4px 7px;" />
+          </div>
+        </div>
+
+        <div id="customDeployBox" class="kpi-box form-grid" style="display:none;">
+          <div class="field"><label>Custom Qty (Shares)</label><input type="number" id="customQtyInput" min="1" class="mono" /></div>
+          <div class="field"><label>Custom Buy Price (₹)</label><input type="number" id="customPriceInput" step="0.1" class="mono" /></div>
+        </div>
+
+        <div class="kpi-grid-4">
+          <div class="kpi-box" style="padding:8px 10px;"><div class="kpi-label">Extra Shares</div><div id="simExtraSh" class="mono text-emerald" style="font-size:14px; font-weight:800;">+154 sh</div><div id="simExtraCost" class="kpi-meta mono">₹1,99,799</div></div>
+          <div class="kpi-box" style="padding:8px 10px;"><div class="kpi-label">New Total</div><div id="simTotalSh" class="mono" style="font-size:14px; font-weight:800;">522 sh</div><div id="simTotalInv" class="kpi-meta mono">₹6,97,942</div></div>
+          <div class="kpi-box" style="padding:8px 10px;"><div class="kpi-label">New Avg</div><div id="simNewAvg" class="mono text-sky" style="font-size:14px; font-weight:800;">₹1,337.05</div><div id="simAvgDrop" class="kpi-meta mono text-emerald">-₹16.60/sh</div></div>
+          <div class="kpi-box" style="padding:8px 10px;"><div class="kpi-label">Post-Avg Net BE</div><div id="simNewBe" class="mono text-amber" style="font-size:14px; font-weight:800;">₹1,340.05</div><div class="kpi-meta">Incl. NSE fees</div></div>
+        </div>
+
+        <div class="kpi-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <div style="font-size:11.5px;"><strong class="text-sky">Scaled Exit (50% + Trail 50%):</strong> <span id="scaledPlanText" class="mono text-muted"></span></div>
+          <span id="scaledPlanNet" class="mono text-emerald" style="font-size:13px; font-weight:800;"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Exit Price</th>
+                <th class="text-right">Gross P&amp;L</th>
+                <th class="text-right">NSE Charges</th>
+                <th class="text-right">Pre-Tax Net</th>
+                <th class="text-right">Post-20% STCG</th>
+              </tr>
+            </thead>
+            <tbody id="exitTableBody" class="mono"></tbody>
+          </table>
+        </div>
+
+        <button class="btn-primary" onclick="logSimulatedBuyToPortfolioAndSheet()">
+          Log This Buy to Portfolio &amp; Google Sheet
+        </button>
+      </div>
+    </section>
+
+    <!-- SECTION 5: NEWS IMPACT FEED + COMPLETE TRADE LEDGER (TRADES TAB MIRROR) -->
+    <section class="grid-12">
+      <div class="card col-5">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Catalyst News Feed &amp; Headline Scorer</div>
+            <div class="card-sub">Tier 1 (±35) • Tier 2 (±15) • Tier 3 Noise (±3) with negation handling</div>
+          </div>
+          <span id="newsScoreBadge" class="badge badge-amber">News: -10</span>
+        </div>
+
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <input type="text" id="manualHeadlineInput" style="flex:1; min-width:180px;" placeholder="Paste breaking news headline to score..." />
+          <button class="btn-primary" onclick="addManualHeadline()">Score &amp; Add</button>
+        </div>
+
+        <div class="news-list" id="newsListContainer"></div>
+      </div>
+
+      <div class="card col-7">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Complete Trade Ledger (`Trades` Tab Mirror)</div>
+            <div class="card-sub">Single source of truth — every BUY/SELL row calculates holdings &amp; syncs two-way with Google Sheet</div>
+          </div>
+          <div class="controls-row">
+            <select id="ledgerFilterSelect" aria-label="Filter ledger by symbol"></select>
+            <button class="btn-primary btn-xs" onclick="openAddTradeModal()">+ Add Trade</button>
+            <button class="btn-secondary btn-xs" onclick="exportLedgerCSV()">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Symbol</th>
+                <th>Action</th>
+                <th class="text-right">Qty</th>
+                <th class="text-right">Price</th>
+                <th class="text-right">Total Value</th>
+                <th>Notes</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ledgerTableBody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <div class="container">
+      <strong>NSE Live Portfolio &amp; Two-Way Sheet Terminal v5.0</strong> • Zero external CDN dependencies. Not SEBI-registered investment advice. Always verify quotes and statutory charges with your broker.
+    </div>
+  </footer>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 1: + BUY / ADD STOCK (WITH LIVE IMPACT PREVIEW & TWO-WAY SYNC)      -->
+  <!-- ========================================================================= -->
+  <div id="addTradeModal" class="modal-backdrop">
+    <div class="modal" style="max-width:560px;">
+      <div class="card-header">
+        <div class="card-title">+ Add Purchase / New NSE Stock</div>
+        <button class="btn-secondary btn-xs" onclick="closeModal('addTradeModal')">Close</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>NSE Symbol (Existing or Any New Stock)</label>
+          <input type="text" id="trSymbol" list="existingSymbolsList" placeholder="e.g. RELIANCE, TATAPOWER, TCS" oninput="updateTradeImpactPreview()" />
+          <datalist id="existingSymbolsList"></datalist>
+        </div>
+        <div class="field">
+          <label>Action</label>
+          <select id="trAction" onchange="updateTradeImpactPreview()">
+            <option value="BUY" selected>BUY</option>
+            <option value="SELL">SELL</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Quantity (Shares)</label>
+          <input type="number" id="trQty" min="1" value="50" oninput="updateTradeImpactPreview()" />
+        </div>
+        <div class="field">
+          <label>Price per Share (₹)</label>
+          <input type="number" id="trPrice" step="0.05" value="1297.00" oninput="updateTradeImpactPreview()" />
+        </div>
+        <div class="field">
+          <label>Trade Date</label>
+          <input type="date" id="trDate" value="2026-12-10" />
+        </div>
+        <div class="field">
+          <label>Notes</label>
+          <input type="text" id="trNotes" placeholder="e.g. Averaging dip at 100-EMA" />
+        </div>
+      </div>
+
+      <!-- Optional New-Stock Fields -->
+      <div id="newStockExtraFields" class="form-grid" style="display:none; border-top:1px dashed var(--border-light); padding-top:10px;">
+        <div class="field"><label>New Stock Stop-Loss (₹, optional)</label><input type="number" id="trNewSL" step="0.5" placeholder="Auto 5% below buy" /></div>
+        <div class="field"><label>New Stock Target 1 (₹, optional)</label><input type="number" id="trNewT1" step="0.5" placeholder="Auto 6% above buy" /></div>
+      </div>
+
+      <label style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:7px; cursor:pointer;">
+        <input type="checkbox" id="trDeductCash" checked onchange="updateTradeImpactPreview()" />
+        <span>Adjust Available Cash Reserve automatically (Deduct on BUY / Credit on SELL)</span>
+      </label>
+
+      <!-- LIVE IMPACT PREVIEW BOX -->
+      <div class="impact-preview" id="tradeImpactBox">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--emerald);">Live Impact Preview (Before Saving)</div>
+        <div id="impactPreviewText" class="mono" style="font-size:12px; color:var(--text-main); line-height:1.6;"></div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-secondary" onclick="closeModal('addTradeModal')">Cancel</button>
+        <button class="btn-primary" onclick="saveNewTrade()">Save Trade &amp; Sync</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 2: TWO-WAY GOOGLE SHEET SYNC HUB (READER + OPTIONAL WRITER)         -->
+  <!-- ========================================================================= -->
+  <div id="sheetSyncModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="card-header">
+        <div class="card-title">Two-Way Google Sheet Sync Hub (`Sheet1` + `Trades`)</div>
+        <button class="btn-secondary btn-xs" onclick="closeModal('sheetSyncModal')">Close</button>
+      </div>
+
+      <div class="info-banner">
+        <strong>How Two-Way Sync Works:</strong><br/>
+        • <strong>Sheet → Site (Step 1):</strong> Zero-CORS JSONP reads live <code>GOOGLEFINANCE</code> prices from <code>Sheet1</code> AND any newly purchased stocks/trades you type into your <code>Trades</code> tab.<br/>
+        • <strong>Site → Sheet (Step 2):</strong> Optional 1-minute Apps Script automatically appends any trade you log in this website directly into your Google Sheet's <code>Trades</code> tab!
+      </div>
+
+      <!-- STEP 1: READ FROM GOOGLE SHEET -->
+      <div class="kpi-box" style="display:flex; flex-direction:column; gap:9px;">
+        <div style="font-size:12.5px; font-weight:700; color:var(--emerald);">Step 1 — Read Live Prices (`Sheet1`) &amp; New Trades (`Trades`) via JSONP</div>
+        <div class="field">
+          <label>Google Sheet URL or Sheet ID (Shared as "Anyone with the link → Viewer")</label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <input type="text" id="sheetUrlInput" style="flex:1; min-width:220px;" placeholder="https://docs.google.com/spreadsheets/d/1abc.../edit" />
+            <button class="btn-primary" onclick="testAndSaveSheetReader()">Test &amp; Save Read Sync</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>Trades Tab Sync Mode</label>
+            <select id="sheetSyncModeSelect">
+              <option value="merge">Merge Sheet Trades into Site (Recommended)</option>
+              <option value="mirror">Sheet is Master (Mirror Sheet Trades Exactly)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Copy `Sheet1` Formula Block (Paste in A1)</label>
+            <button class="btn-sky" onclick="copySheet1Formulas()">Copy `Sheet1` GOOGLEFINANCE Formulas</button>
+          </div>
+        </div>
+        <div id="sheetReadStatus" class="mono" style="font-size:11px; color:var(--text-muted);"></div>
+      </div>
+
+      <!-- STEP 2: WRITE FROM SITE TO GOOGLE SHEET -->
+      <div class="kpi-box" style="display:flex; flex-direction:column; gap:9px;">
+        <div style="font-size:12.5px; font-weight:700; color:var(--sky);">Step 2 — Auto-Push New Site Purchases TO Google Sheet (Optional Apps Script)</div>
+        <ol style="font-size:11.5px; color:var(--text-muted); padding-left:18px; display:flex; flex-direction:column; gap:3px;">
+          <li>In your Google Sheet, click <strong>Extensions → Apps Script</strong> and paste the script below.</li>
+          <li>Click <strong>Deploy → New deployment → Web app</strong> (Execute as: Me, Who has access: <strong>Anyone</strong>).</li>
+          <li>Copy the <code>/exec</code> Web App URL and paste it below.</li>
+        </ol>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; color:var(--text-muted);">Google Apps Script (Appends to `Trades` tab + inserts Col F formula):</span>
+          <button class="btn-sky btn-xs" onclick="copyAppsScriptCode()">Copy Apps Script</button>
+        </div>
+        <pre id="appsScriptCode" class="code-box">function appendTradeRow(p) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName('Trades') || ss.insertSheet('Trades');
+  if (sh.getLastRow() === 0) {
+    sh.appendRow(['Date','Symbol','Action','Qty','Price','TotalValue','Notes']);
+  }
+  var row = sh.getLastRow() + 1;
+  sh.getRange(row, 1, 1, 5).setValues([[p.date, p.symbol, p.action, Number(p.qty), Number(p.price)]]);
+  sh.getRange(row, 6).setFormula('=D' + row + '*E' + row);
+  sh.getRange(row, 7).setValue(p.notes || '');
+  return { ok: true, row: row };
+}
+function doPost(e) {
+  var p = JSON.parse(e.postData.contents || '{}');
+  return ContentService.createTextOutput(JSON.stringify(appendTradeRow(p))).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(e) {
+  var p = e.parameter || {};
+  var res = p.test ? { ok: true, msg: 'Apps Script Writer Ready' } : appendTradeRow(p);
+  var out = JSON.stringify(res);
+  return p.callback
+    ? ContentService.createTextOutput(p.callback + '(' + out + ')').setMimeType(ContentService.MimeType.JAVASCRIPT)
+    : ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JSON);
+}</pre>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <input type="text" id="webAppUrlInput" style="flex:1; min-width:220px;" placeholder="https://script.google.com/macros/s/.../exec" />
+          <button class="btn-primary" onclick="testAndSaveWebAppWriter()">Test &amp; Save Writer</button>
+        </div>
+        <div id="sheetWriteStatus" class="mono" style="font-size:11px; color:var(--text-muted);"></div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <button class="btn-danger btn-xs" onclick="disconnectGoogleSheet()">Disconnect Sheet Sync</button>
+        <button class="btn-secondary btn-xs" onclick="closeModal('sheetSyncModal')">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: EDIT CASH RESERVE & ACTIVE STOCK LEVELS -->
+  <div id="editCashModal" class="modal-backdrop">
+    <div class="modal" style="max-width:460px;">
+      <div class="card-header">
+        <div class="card-title">Edit Cash Reserve &amp; Active Stock Levels</div>
+        <button class="btn-secondary btn-xs" onclick="closeModal('editCashModal')">Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Available Cash Reserve (₹)</label><input type="number" id="edGlobalCash" step="1000" /></div>
+        <div class="field"><label>Active Stock Stop-Loss (₹)</label><input type="number" id="edStockSL" step="0.5" /></div>
+        <div class="field"><label>Target 1 / Resistance (₹)</label><input type="number" id="edStockT1" step="0.5" /></div>
+        <div class="field"><label>Target 2 / Extended (₹)</label><input type="number" id="edStockT2" step="0.5" /></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-secondary" onclick="closeModal('editCashModal')">Cancel</button>
+        <button class="btn-primary" onclick="saveCashAndLevels()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. DEFAULT STATE (DEC 10, 2026) & LOCALSTORAGE PERSISTENCE
+    // =========================================================================
+    const STORAGE_KEY = 'nse_two_way_terminal_v5';
+
+    function createDefaultState() {
+      const now = Date.now();
+      const dec10Prices = [1320.6, 1315.3, 1317.6, 1314.0, 1311.0, 1309.5, 1308.4, 1306.0, 1305.0, 1304.1, 1305.5, 1303.2, 1301.5, 1300.1, 1298.7, 1297.0];
+      return {
+        activeSymbol: 'RELIANCE',
+        cashReserve: 200000,
+        refreshSeconds: 30,
+        sheetConfig: {
+          sheetId: '',
+          syncMode: 'merge', // '
