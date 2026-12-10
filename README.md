@@ -3,6 +3,20 @@
 Open [index.html](./index.html) in a normal browser tab. Restricted
 previews or browser/network policies may block the external JSONP scripts.
 
+## Edit the linked Google Sheet
+
+[Open Stocks Google Sheet](https://docs.google.com/spreadsheets/d/1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do/edit)
+
+- **Available cash:** open [PortfolioConfig](https://docs.google.com/spreadsheets/d/1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do/edit#gid=1397578469)
+  and change cell **B2**, beside `CashReserve`, to your new **total** available
+  cash balance (not just the amount being added).
+- **Purchases/sales:** add rows in [Trades](https://docs.google.com/spreadsheets/d/1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do/edit#gid=2132746751).
+  Keep the header row and existing trade history.
+- After editing, click **Sync Now** in the dashboard or wait for auto-sync.
+
+Sign in with an account that has edit access. Keep public link access set to
+**Viewer**; public editing is not required for dashboard reads.
+
 ## Google Sheet feed
 
 1. Share the Sheet as **Anyone with the link / Viewer**.
