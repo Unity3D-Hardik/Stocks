@@ -892,14 +892,1848 @@ function doGet(e) {
     // 1. DEFAULT STATE (DEC 10, 2026) & LOCALSTORAGE PERSISTENCE
     // =========================================================================
     const STORAGE_KEY = 'nse_two_way_terminal_v5';
+    const BUY_CHARGE_RATE = 0.001186;   // 0.1% STT + 0.015% Stamp Duty + NSE/SEBI/GST
+    const SELL_CHARGE_RATE = 0.001036;  // 0.1% STT + NSE/SEBI/GST
+    const DP_CHARGE = 15.93;            // CDSL DP charge incl. 18% GST
+
+    let state = null;
+    let autoRefreshTimer = null;
+    let lastHoverPoints = [];
+    let isSyncing = false;
 
     function createDefaultState() {
-      const now = Date.now();
-      const dec10Prices = [1320.6, 1315.3, 1317.6, 1314.0, 1311.0, 1309.5, 1308.4, 1306.0, 1305.0, 1304.1, 1305.5, 1303.2, 1301.5, 1300.1, 1298.7, 1297.0];
+      const dec10Prices = [
+        1320.6, 1315.3, 1317.6, 1314.0, 1311.0, 1309.5,
+        1308.4, 1306.0, 1305.0, 1304.1, 1305.5, 1303.2,
+        1301.5, 1300.1, 1298.7, 1297.2
+      ];
       return {
         activeSymbol: 'RELIANCE',
         cashReserve: 200000,
         refreshSeconds: 30,
         sheetConfig: {
-          sheetId: '',
-          syncMode: 'merge', // '
+          sheetId: '1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do',
+          syncMode: 'merge', // 'merge' or 'mirror'
+          webAppUrl: ''
+        },
+        ui: {
+          deployMode: 'split', // 'split' | 'single' | 'custom'
+          deployCash: 200000,
+          splitDipPrice: 1295.0,
+          customQty: 150,
+          customPrice: 1297.2,
+          includeSTCG: false,
+          chartMode: 'canvas', // 'canvas' | 'tv'
+          ledgerFilter: 'ALL'
+        },
+        lastSavedTrade: null,
+        trades: [
+          {
+            id: 'tr_init_rel_1',
+            date: '2026-12-09',
+            symbol: 'RELIANCE',
+            action: 'BUY',
+            qty: 368,
+            price: 1353.65,
+            notes: 'Existing position (213 + 155 averaged)',
+            source: 'local'
+          }
+        ],
+        stocks: {
+          RELIANCE: {
+            symbol: 'RELIANCE',
+            name: 'Reliance Industries Ltd',
+            price: 1297.20,
+            prevClose: 1324.90,
+            changePct: -2.09,
+            high: 1323.50,
+            low: 1296.10,
+            volume: 9244119,
+            ema20: 1338.00,
+            ema50: 1305.50,
+            ema100: 1297.80,
+            ema200: 1319.10,
+            stopLoss: 1295.00,
+            target1: 1355.00,
+            target2: 1385.00,
+            eventGateEnabled: true,
+            eventGateLabel: 'SC KG-D6 Hearing Dec 11 (Caps buys to 50% staggered)',
+            quoteSource: 'LOCAL / REF',
+            intradaySeries: dec10Prices
+          }
+        },
+        news: [
+          {
+            id: 'n_citi_1',
+            symbol: 'RELIANCE',
+            headline: 'Citibank downgrades RIL to Neutral (Target ₹1,500), flags retail competition & O2C normalization',
+            tier: 1,
+            score: -30,
+            date: 'Dec 09',
+            muted: false
+          },
+          {
+            id: 'n_sc_2',
+            symbol: 'RELIANCE',
+            headline: 'Supreme Court defers KG-D6 gas migration arbitral hearing to Dec 11; urges amicable settlement',
+            tier: 1,
+            score: -15,
+            date: 'Dec 09',
+            muted: false
+          },
+          {
+            id: 'n_bnp_3',
+            symbol: 'RELIANCE',
+            headline: 'BNP Paribas trims target 3% to ₹1,800 but maintains Outperform rating on long-term value',
+            tier: 1,
+            score: 18,
+            date: 'Dec 08',
+            muted: false
+          },
+          {
+            id: 'n_q2_4',
+            symbol: 'RELIANCE',
+            headline: 'Record Q2 FY27 consolidated profit (+33.8% YoY to ₹29,550 Cr) led by 67.9% O2C EBITDA surge',
+            tier: 1,
+            score: 25,
+            date: 'Nov 2026',
+            muted: false
+          },
+          {
+            id: 'n_crude_5',
+            symbol: 'RELIANCE',
+            headline: 'Brent crude hovers near $90.70/bbl creating near-term refining margin watch',
+            tier: 2,
+            score: -8,
+            date: 'Dec 09',
+            muted: false
+          },
+          {
+            id: 'n_gst_6',
+            symbol: 'RELIANCE',
+            headline: 'Jamnagar GST authority issues ₹1.40 Cr ITC penalty order; RIL appealing with zero operational impact',
+            tier: 3,
+            score: -2,
+            date: 'Dec 09',
+            muted: false
+          }
+        ]
+      };
+    }
+
+    function loadState() {
+      const defaults = createDefaultState();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return defaults;
+        const parsed = JSON.parse(raw);
+        return {
+          ...defaults,
+          ...parsed,
+          sheetConfig: { ...defaults.sheetConfig, ...(parsed.sheetConfig || {}) },
+          ui: { ...defaults.ui, ...(parsed.ui || {}) },
+          stocks: { ...defaults.stocks, ...(parsed.stocks || {}) },
+          trades: Array.isArray(parsed.trades) && parsed.trades.length ? parsed.trades : defaults.trades,
+          news: Array.isArray(parsed.news) ? parsed.news : defaults.news
+        };
+      } catch (err) {
+        console.warn('Could not parse saved state, falling back to defaults:', err);
+        return defaults;
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        console.warn('Failed to persist state to localStorage:', err);
+      }
+    }
+
+    // =========================================================================
+    // 2. FORMATTING, CLIPBOARD & TOAST HELPERS
+    // =========================================================================
+    function formatINR(num, decimals = 2) {
+      const val = Number(num) || 0;
+      const absStr = Math.abs(val).toLocaleString('en-IN', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+      return (val < 0 ? '-₹' : '₹') + absStr;
+    }
+
+    function formatSignedINR(num, decimals = 0) {
+      const val = Number(num) || 0;
+      const prefix = val > 0 ? '+₹' : (val < 0 ? '-₹' : '₹');
+      return prefix + Math.abs(val).toLocaleString('en-IN', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+    }
+
+    function formatVolume(vol) {
+      const v = Number(vol) || 0;
+      if (v >= 10000000) return (v / 10000000).toFixed(2) + 'Cr';
+      if (v >= 100000) return (v / 100000).toFixed(2) + 'L';
+      if (v >= 1000) return (v / 1000).toFixed(1) + 'K';
+      return String(Math.round(v));
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    let toastTimer = null;
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.style.borderColor = isError ? 'var(--rose)' : 'var(--emerald)';
+      el.style.display = 'block';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.style.display = 'none';
+      }, 3600);
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) {
+          showToast(successMsg || 'Copied to clipboard!');
+        } else {
+          showToast('Copy blocked by browser. Please select text manually.', true);
+        }
+      } catch (err) {
+        showToast('Clipboard copy failed: ' + err.message, true);
+      }
+    }
+
+    function ensureStockExists(symbol, refPrice = 100, customSL = null, customT1 = null) {
+      const sym = String(symbol || '').trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '');
+      if (!sym) return null;
+      if (!state.stocks[sym]) {
+        const p = Number(refPrice) > 0 ? Number(refPrice) : 100;
+        const sl = Number(customSL) > 0 ? Number(customSL) : +(p * 0.95).toFixed(2);
+        const t1 = Number(customT1) > 0 ? Number(customT1) : +(p * 1.06).toFixed(2);
+        const t2 = +(t1 * 1.04).toFixed(2);
+        state.stocks[sym] = {
+          symbol: sym,
+          name: sym + ' (NSE Equity)',
+          price: p,
+          prevClose: p,
+          changePct: 0,
+          high: +(p * 1.012).toFixed(2),
+          low: +(p * 0.988).toFixed(2),
+          volume: 0,
+          ema20: +(p * 1.01).toFixed(2),
+          ema50: +(p * 0.99).toFixed(2),
+          ema100: +(p * 0.975).toFixed(2),
+          ema200: +(p * 0.96).toFixed(2),
+          stopLoss: sl,
+          target1: t1,
+          target2: t2,
+          eventGateEnabled: false,
+          eventGateLabel: 'Optional binary event gate (Earnings / Policy)',
+          quoteSource: 'LOCAL / REF',
+          intradaySeries: [+(p * 0.996).toFixed(2), +(p * 0.998).toFixed(2), +(p * 1.002).toFixed(2), p]
+        };
+      }
+      return state.stocks[sym];
+    }
+
+    // =========================================================================
+    // 3. MODAL MANAGEMENT (GLOBAL FUNCTIONS FOR HTML ONCLICK)
+    // =========================================================================
+    function openModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (id === 'sheetSyncModal') {
+        populateSheetSyncModal();
+      }
+      el.classList.add('open');
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('open');
+    }
+
+    function openAddTradeModal(prefillSymbol) {
+      const sym = prefillSymbol || state.activeSymbol || 'RELIANCE';
+      const stk = state.stocks[sym] || ensureStockExists(sym, 100);
+      document.getElementById('trSymbol').value = sym;
+      document.getElementById('trAction').value = 'BUY';
+      document.getElementById('trQty').value = 50;
+      document.getElementById('trPrice').value = stk ? stk.price.toFixed(2) : '';
+      document.getElementById('trDate').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('trNotes').value = '';
+      document.getElementById('trNewSL').value = '';
+      document.getElementById('trNewT1').value = '';
+      document.getElementById('trDeductCash').checked = true;
+
+      // Populate datalist of known symbols
+      const dl = document.getElementById('existingSymbolsList');
+      dl.innerHTML = Object.keys(state.stocks)
+        .map(s => `<option value="${escapeHtml(s)}"></option>`)
+        .join('');
+
+      updateTradeImpactPreview();
+      openModal('addTradeModal');
+    }
+
+    function openEditCashModal() {
+      const stk = state.stocks[state.activeSymbol];
+      document.getElementById('edGlobalCash').value = Math.round(state.cashReserve);
+      document.getElementById('edStockSL').value = stk ? stk.stopLoss : 0;
+      document.getElementById('edStockT1').value = stk ? stk.target1 : 0;
+      document.getElementById('edStockT2').value = stk ? stk.target2 : 0;
+      openModal('editCashModal');
+    }
+
+    function saveCashAndLevels() {
+      const newCash = parseFloat(document.getElementById('edGlobalCash').value);
+      const newSL = parseFloat(document.getElementById('edStockSL').value);
+      const newT1 = parseFloat(document.getElementById('edStockT1').value);
+      const newT2 = parseFloat(document.getElementById('edStockT2').value);
+
+      if (!isNaN(newCash) && newCash >= 0) {
+        state.cashReserve = newCash;
+        if (state.ui.deployCash > newCash) state.ui.deployCash = newCash;
+      }
+      const stk = state.stocks[state.activeSymbol];
+      if (stk) {
+        if (!isNaN(newSL) && newSL > 0) stk.stopLoss = newSL;
+        if (!isNaN(newT1) && newT1 > 0) stk.target1 = newT1;
+        if (!isNaN(newT2) && newT2 > 0) stk.target2 = newT2;
+      }
+      saveState();
+      renderAll();
+      closeModal('editCashModal');
+      showToast('Cash reserve and technical levels updated.');
+    }
+
+    // =========================================================================
+    // 4. HOLDINGS LEDGER ENGINE & INDIAN DELIVERY CHARGE MATH
+    // =========================================================================
+    function calcNetBreakeven(qty, invested) {
+      if (qty <= 0 || invested <= 0) return 0;
+      const buyCharges = invested * BUY_CHARGE_RATE;
+      return (invested + buyCharges + DP_CHARGE) / (qty * (1 - SELL_CHARGE_RATE));
+    }
+
+    function calcExitMetrics(qty, invested, exitPrice, numSellTranches = 1) {
+      const grossVal = qty * exitPrice;
+      const grossPnl = grossVal - invested;
+      const buyCharges = invested * BUY_CHARGE_RATE;
+      const sellCharges = grossVal * SELL_CHARGE_RATE + (DP_CHARGE * numSellTranches);
+      const totalCharges = buyCharges + sellCharges;
+      const preTaxNet = grossPnl - totalCharges;
+      const stcgTax = preTaxNet > 0 ? preTaxNet * 0.20 : 0;
+      const postStcgNet = preTaxNet - stcgTax;
+      return { grossVal, grossPnl, totalCharges, preTaxNet, stcgTax, postStcgNet };
+    }
+
+    function computeHoldingsFromLedger() {
+      const map = {};
+      let totalRealizedPnl = 0;
+
+      // Sort trades chronologically (date asc, preserve original order for same date)
+      const indexed = state.trades.map((t, idx) => ({ t, idx }));
+      indexed.sort((a, b) => {
+        const da = a.t.date || '';
+        const db = b.t.date || '';
+        if (da !== db) return da.localeCompare(db);
+        return a.idx - b.idx;
+      });
+
+      for (const { t } of indexed) {
+        const sym = String(t.symbol || '').toUpperCase().trim();
+        if (!sym) continue;
+        if (!map[sym]) {
+          map[sym] = { symbol: sym, qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0, realizedPnl: 0 };
+        }
+        const h = map[sym];
+        const qty = Number(t.qty) || 0;
+        const price = Number(t.price) || 0;
+        if (qty <= 0 || price <= 0) continue;
+
+        if (String(t.action).toUpperCase() === 'SELL') {
+          const sellQty = Math.min(qty, h.qty);
+          const avgCost = h.qty > 0 ? (h.invested / h.qty) : 0;
+          const realized = sellQty * (price - avgCost);
+          h.realizedPnl += realized;
+          totalRealizedPnl += realized;
+          h.qty = Math.max(0, h.qty - sellQty);
+          h.invested = Math.max(0, h.qty * avgCost);
+        } else {
+          h.invested += qty * price;
+          h.qty += qty;
+        }
+      }
+
+      // Ensure all symbols in state.stocks are represented
+      for (const sym of Object.keys(state.stocks)) {
+        if (!map[sym]) {
+          map[sym] = { symbol: sym, qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0, realizedPnl: 0 };
+        }
+      }
+
+      let totalInvested = 0;
+      let totalMarketValue = 0;
+      let activeHoldingsCount = 0;
+
+      for (const sym of Object.keys(map)) {
+        const h = map[sym];
+        const stk = ensureStockExists(sym, h.qty > 0 ? h.invested / h.qty : 100);
+        h.avgPrice = h.qty > 0 ? h.invested / h.qty : 0;
+        h.netBreakeven = calcNetBreakeven(h.qty, h.invested);
+        h.ltp = stk.price;
+        h.marketValue = h.qty * stk.price;
+        h.unrealizedPnl = h.marketValue - h.invested;
+        h.unrealizedPct = h.invested > 0 ? (h.unrealizedPnl / h.invested) * 100 : 0;
+
+        if (h.qty > 0) {
+          totalInvested += h.invested;
+          totalMarketValue += h.marketValue;
+          activeHoldingsCount++;
+        }
+      }
+
+      return {
+        bySymbol: map,
+        totalInvested,
+        totalMarketValue,
+        totalUnrealizedPnl: totalMarketValue - totalInvested,
+        totalUnrealizedPct: totalInvested > 0 ? ((totalMarketValue - totalInvested) / totalInvested) * 100 : 0,
+        totalRealizedPnl,
+        activeHoldingsCount
+      };
+    }
+
+    // =========================================================================
+    // 5. 4-PILLAR COMPOSITE SIGNAL ENGINE & NEWS NLP SCORER
+    // =========================================================================
+    function scoreHeadlineNLP(headline) {
+      const text = String(headline || '').toLowerCase();
+      let tier = 2;
+      let baseMag = 15;
+
+      // Determine tier
+      if (/(downgrade|upgrade|target|earnings|profit|ebitda|supreme court|verdict|rbi|fed|merger|demerger|ipo|jio|citibank|goldman|morgan|jefferies|bnp|sebi)/.test(text)) {
+        tier = 1;
+        baseMag = 30;
+      } else if (/(gst|penalty|fine|notice|order|cr\b|minor|clarifies)/.test(text) && /(1\.|2\.|crore|minor|no impact|zero)/.test(text)) {
+        tier = 3;
+        baseMag = 3;
+      }
+
+      const bullWords = ['upgrade', 'outperform', 'buy', 'record', 'surge', 'beats', 'jump', 'rally', 'settlement', 'approval', 'growth', 'strong', 'bullish', 'raises target', 'profit up'];
+      const bearWords = ['downgrade', 'neutral', 'sell', 'underperform', 'cut', 'trims', 'falls', 'slumps', 'dispute', 'penalty', 'headwind', 'weak', 'bearish', 'peak', 'pressure', 'defer'];
+
+      let bullHits = 0;
+      let bearHits = 0;
+      bullWords.forEach(w => { if (text.includes(w)) bullHits++; });
+      bearWords.forEach(w => { if (text.includes(w)) bearHits++; });
+
+      // Negation / mixed-clause handling (e.g., "trims target but maintains Outperform")
+      let rawDir = bullHits - bearHits;
+      if (text.includes('but maintains outperform') || text.includes('but retains buy')) {
+        rawDir = Math.max(1, rawDir + 1);
+      } else if (text.includes('no material impact') || text.includes('zero operational impact')) {
+        tier = 3;
+        baseMag = 3;
+      }
+
+      let score = 0;
+      if (rawDir > 0) score = Math.min(35, Math.round(baseMag * Math.min(1.2, 0.7 + bullHits * 0.25)));
+      else if (rawDir < 0) score = -Math.min(35, Math.round(baseMag * Math.min(1.2, 0.7 + bearHits * 0.25)));
+      else score = 0;
+
+      return { tier, score };
+    }
+
+    function evaluateSignal(symbol, holdingsData) {
+      const stk = state.stocks[symbol];
+      const hold = holdingsData.bySymbol[symbol] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
+      const p = stk.price;
+
+      // Pillar 1: Technical & EMA Support (Weight 35%)
+      let techScore = 0;
+      let techReason = '';
+      if (p < stk.stopLoss) {
+        techScore = -75;
+        techReason = `Below SL (₹${stk.stopLoss.toFixed(0)}) — breakdown risk`;
+      } else if (p <= stk.ema100 * 1.005) {
+        techScore = 62;
+        techReason = `Testing 100-EMA (₹${stk.ema100.toFixed(0)}) support floor`;
+      } else if (p <= stk.ema50 * 1.005) {
+        techScore = 45;
+        techReason = `At 50-EMA (₹${stk.ema50.toFixed(0)}) pullback zone`;
+      } else if (p >= stk.target2) {
+        techScore = -60;
+        techReason = `Extended above Target 2 (₹${stk.target2.toFixed(0)})`;
+      } else if (p >= stk.target1) {
+        techScore = -30;
+        techReason = `Approaching resistance R2 (₹${stk.target1.toFixed(0)})`;
+      } else {
+        techScore = 10;
+        techReason = `Consolidating between 50-EMA & 20-EMA`;
+      }
+
+      // Pillar 2: Tier-Weighted News (Weight 30%)
+      const symNews = state.news.filter(n => (!n.symbol || n.symbol === symbol) && !n.muted);
+      const rawNewsSum = symNews.reduce((acc, n) => acc + (Number(n.score) || 0), 0);
+      const newsScore = Math.max(-100, Math.min(100, rawNewsSum * 1.5));
+      const newsReason = symNews.length
+        ? `${symNews.length} active catalysts (Raw sum ${rawNewsSum >= 0 ? '+' : ''}${rawNewsSum})`
+        : 'No active catalysts logged';
+
+      // Pillar 3: Risk-Reward & Breakeven Edge (Weight 20%)
+      const upside = Math.max(0, stk.target1 - p);
+      const downside = Math.max(0.5, p - stk.stopLoss);
+      const rrRatio = p <= stk.stopLoss ? 0 : +(upside / downside).toFixed(1);
+      let rrScore = 0;
+      let rrReason = '';
+      if (p <= stk.stopLoss) {
+        rrScore = -60;
+        rrReason = 'Stop-loss breached; wait for base formation';
+      } else if (rrRatio >= 3) {
+        rrScore = 75;
+        rrReason = `Asymmetric R:R ${rrRatio}:1 to ₹${stk.target1.toFixed(0)}`;
+      } else if (rrRatio >= 1.5) {
+        rrScore = 35;
+        rrReason = `Favorable R:R ${rrRatio}:1 to Target 1`;
+      } else {
+        rrScore = -25;
+        rrReason = `Compressed R:R ${rrRatio}:1 near resistance`;
+      }
+
+      // Pillar 4: Position Sizing & Cash Guardrail (Weight 15%)
+      let posScore = 0;
+      let posReason = '';
+      if (state.cashReserve >= 100000) {
+        posScore = 50;
+        posReason = `${formatINR(state.cashReserve, 0)} reserve ready for staggered buy`;
+      } else if (state.cashReserve > 15000) {
+        posScore = 15;
+        posReason = `Modest reserve (${formatINR(state.cashReserve, 0)})`;
+      } else {
+        posScore = -35;
+        posReason = 'Low deployable cash — hold existing shares';
+      }
+
+      const composite = Math.round(
+        techScore * 0.35 +
+        newsScore * 0.30 +
+        rrScore * 0.20 +
+        posScore * 0.15
+      );
+
+      const fallingKnife = p < stk.stopLoss;
+      let label = 'HOLD / MONITOR';
+      let cssClass = 'decision-hold';
+      let badgeClass = 'badge-amber';
+      let directive = '';
+
+      if (fallingKnife) {
+        label = 'FALLING KNIFE GUARD — DO NOT ADD';
+        cssClass = 'decision-sell';
+        badgeClass = 'badge-rose';
+        directive = `Price (${formatINR(p)}) is below Stop-Loss (${formatINR(stk.stopLoss)}). Pause averaging down until daily close reclaims ₹${stk.stopLoss.toFixed(0)}+.`;
+      } else if (hold.qty > 0 && p >= stk.target2 && p > hold.netBreakeven) {
+        label = 'SELL / BOOK FULL PROFIT';
+        cssClass = 'decision-sell';
+        badgeClass = 'badge-rose';
+        directive = `Price cleared extended Target 2 (${formatINR(stk.target2)}) well above Net BE (${formatINR(hold.netBreakeven)}). Lock in gains.`;
+      } else if (hold.qty > 0 && p >= stk.target1 && p > hold.netBreakeven) {
+        label = 'TRIM 50% & TRAIL STOP';
+        cssClass = 'decision-trim';
+        badgeClass = 'badge-purple';
+        directive = `Price reached swing resistance (${formatINR(stk.target1)}). Book 50% above Net BE (${formatINR(hold.netBreakeven)}) and trail remainder to ₹${stk.target2.toFixed(0)}.`;
+      } else if (composite >= 35 && state.cashReserve > 10000) {
+        if (stk.eventGateEnabled) {
+          label = 'STAGGERED BUY (50% TRANCHE)';
+          cssClass = 'decision-staggered';
+          badgeClass = 'badge-sky';
+          directive = `Support + R:R (${rrRatio}:1) favor buying, but Binary Event Gate is ON (${stk.eventGateLabel}). Deploy max 50% now and keep 50% for ₹${stk.stopLoss.toFixed(0)}.`;
+        } else {
+          label = 'ACCUMULATE / BUY SUPPORT';
+          cssClass = 'decision-buy';
+          badgeClass = 'badge-emerald';
+          directive = `Strong technical support near ₹${stk.ema100.toFixed(0)} with R:R ${rrRatio}:1. Ideal zone to average down toward Target 1 (₹${stk.target1.toFixed(0)}).`;
+        }
+      } else if (composite >= 12 && state.cashReserve > 10000) {
+        label = 'STAGGERED BUY (50% TRANCHE)';
+        cssClass = 'decision-staggered';
+        badgeClass = 'badge-sky';
+        directive = `Testing support (${formatINR(p)}) with mixed news sentiment. Split fresh capital into two tranches near ₹${p.toFixed(0)} and ₹${stk.stopLoss.toFixed(0)}.`;
+      } else {
+        label = 'HOLD / WAIT FOR TRIGGER';
+        cssClass = 'decision-hold';
+        badgeClass = 'badge-amber';
+        directive = `No high-conviction edge at ${formatINR(p)}. Wait for a pullback to ₹${stk.ema100.toFixed(0)} or a breakout above ₹${stk.target1.toFixed(0)}.`;
+      }
+
+      return {
+        score: composite,
+        label,
+        cssClass,
+        badgeClass,
+        directive,
+        fallingKnife,
+        rrRatio,
+        rawNewsSum,
+        pillars: [
+          { name: 'Technical / EMAs (35%)', score: techScore, reason: techReason },
+          { name: 'Tier-Weighted News (30%)', score: Math.round(newsScore), reason: newsReason },
+          { name: 'Risk-Reward Edge (20%)', score: rrScore, reason: rrReason },
+          { name: 'Cash & Sizing (15%)', score: posScore, reason: posReason }
+        ]
+      };
+    }
+
+    // =========================================================================
+    // 6. AVERAGING-DOWN SIMULATOR CALCULATIONS
+    // =========================================================================
+    function getSimulationData(holdingsData) {
+      const sym = state.activeSymbol;
+      const stk = state.stocks[sym];
+      const hold = holdingsData.bySymbol[sym] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
+      const liveP = stk.price;
+
+      let extraQty = 0;
+      let extraCost = 0;
+      let buyDescription = '';
+
+      if (state.ui.deployMode === 'custom') {
+        extraQty = Math.max(0, Math.floor(Number(state.ui.customQty) || 0));
+        const cp = Math.max(0.05, Number(state.ui.customPrice) || liveP);
+        extraCost = extraQty * cp;
+        buyDescription = `${extraQty} sh @ ${formatINR(cp)}`;
+      } else if (state.ui.deployMode === 'single') {
+        const cash = Math.max(0, Number(state.ui.deployCash) || 0);
+        extraQty = liveP > 0 ? Math.floor(cash / liveP) : 0;
+        extraCost = extraQty * liveP;
+        buyDescription = `${extraQty} sh @ ${formatINR(liveP)}`;
+      } else {
+        // 50/50 Split
+        const cash = Math.max(0, Number(state.ui.deployCash) || 0);
+        const dipP = Math.max(0.05, Number(state.ui.splitDipPrice) || stk.stopLoss || liveP);
+        const q1 = liveP > 0 ? Math.floor((cash / 2) / liveP) : 0;
+        const q2 = dipP > 0 ? Math.floor((cash / 2) / dipP) : 0;
+        extraQty = q1 + q2;
+        extraCost = q1 * liveP + q2 * dipP;
+        buyDescription = `${q1} @ ${formatINR(liveP)} + ${q2} @ ${formatINR(dipP)}`;
+      }
+
+      const newTotalQty = hold.qty + extraQty;
+      const newTotalInv = hold.invested + extraCost;
+      const newAvg = newTotalQty > 0 ? newTotalInv / newTotalQty : 0;
+      const newNetBe = calcNetBreakeven(newTotalQty, newTotalInv);
+      const avgDrop = hold.qty > 0 ? (newAvg - hold.avgPrice) : 0;
+
+      return {
+        extraQty,
+        extraCost,
+        avgBuyPrice: extraQty > 0 ? extraCost / extraQty : liveP,
+        newTotalQty,
+        newTotalInv,
+        newAvg,
+        newNetBe,
+        avgDrop,
+        buyDescription
+      };
+    }
+
+    function setDeployMode(mode) {
+      state.ui.deployMode = mode;
+      saveState();
+      renderSimulator(computeHoldingsFromLedger());
+      drawLevelsCanvas();
+    }
+
+    function logSimulatedBuyToPortfolioAndSheet() {
+      const holdings = computeHoldingsFromLedger();
+      const sim = getSimulationData(holdings);
+      if (sim.extraQty <= 0) {
+        showToast('Adjust capital or custom quantity above 0 before logging.', true);
+        return;
+      }
+      const sym = state.activeSymbol;
+      const trade = {
+        id: 'tr_' + Date.now(),
+        date: new Date().toISOString().slice(0, 10),
+        symbol: sym,
+        action: 'BUY',
+        qty: sim.extraQty,
+        price: +sim.avgBuyPrice.toFixed(2),
+        notes: `Simulated ${state.ui.deployMode} buy (${sim.buyDescription})`,
+        source: 'local'
+      };
+      commitTrade(trade, true);
+    }
+
+    // =========================================================================
+    // 7. ADD / DELETE TRADE & IMPACT PREVIEW
+    // =========================================================================
+    function updateTradeImpactPreview() {
+      const symRaw = (document.getElementById('trSymbol').value || '').trim().toUpperCase();
+      const action = document.getElementById('trAction').value;
+      const qty = Math.max(0, parseInt(document.getElementById('trQty').value, 10) || 0);
+      const price = Math.max(0, parseFloat(document.getElementById('trPrice').value) || 0);
+      const deductCash = document.getElementById('trDeductCash').checked;
+
+      const isNewStock = symRaw && !state.stocks[symRaw];
+      document.getElementById('newStockExtraFields').style.display = isNewStock ? 'grid' : 'none';
+
+      const previewEl = document.getElementById('impactPreviewText');
+      if (!symRaw || qty <= 0 || price <= 0) {
+        previewEl.innerHTML = 'Enter a valid NSE symbol, quantity, and price to preview portfolio impact.';
+        return;
+      }
+
+      const holdings = computeHoldingsFromLedger();
+      const curr = holdings.bySymbol[symRaw] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
+      const tradeVal = qty * price;
+
+      let afterQty = curr.qty;
+      let afterInv = curr.invested;
+      let afterCash = state.cashReserve;
+
+      if (action === 'BUY') {
+        afterQty += qty;
+        afterInv += tradeVal;
+        if (deductCash) afterCash = Math.max(0, state.cashReserve - tradeVal);
+      } else {
+        const sellQty = Math.min(qty, curr.qty);
+        afterQty = Math.max(0, curr.qty - sellQty);
+        afterInv = curr.qty > 0 ? afterQty * (curr.invested / curr.qty) : 0;
+        if (deductCash) afterCash = state.cashReserve + (sellQty * price);
+      }
+
+      const afterAvg = afterQty > 0 ? afterInv / afterQty : 0;
+      const afterBe = calcNetBreakeven(afterQty, afterInv);
+
+      previewEl.innerHTML =
+        `<div><strong>${escapeHtml(action)} ${qty} ${escapeHtml(symRaw)}</strong> @ ${formatINR(price)} = <strong>${formatINR(tradeVal)}</strong></div>` +
+        `<div>Holdings: ${curr.qty} sh (${formatINR(curr.avgPrice)}) &rarr; <strong>${afterQty} sh (${formatINR(afterAvg)})</strong></div>` +
+        `<div>New Net Breakeven (incl. taxes): <strong class="text-amber">${formatINR(afterBe)}</strong> &nbsp;|&nbsp; Cash After: <strong class="text-emerald">${formatINR(afterCash, 0)}</strong></div>`;
+    }
+
+    function saveNewTrade() {
+      const sym = (document.getElementById('trSymbol').value || '').trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '');
+      const action = document.getElementById('trAction').value;
+      const qty = parseInt(document.getElementById('trQty').value, 10) || 0;
+      const price = parseFloat(document.getElementById('trPrice').value) || 0;
+      const date = document.getElementById('trDate').value || new Date().toISOString().slice(0, 10);
+      const notes = (document.getElementById('trNotes').value || '').trim();
+      const deductCash = document.getElementById('trDeductCash').checked;
+      const newSL = parseFloat(document.getElementById('trNewSL').value) || null;
+      const newT1 = parseFloat(document.getElementById('trNewT1').value) || null;
+
+      if (!sym || qty <= 0 || price <= 0) {
+        showToast('Please enter a valid Symbol, Quantity (>0), and Price (>0).', true);
+        return;
+      }
+
+      ensureStockExists(sym, price, newSL, newT1);
+
+      const trade = {
+        id: 'tr_' + Date.now(),
+        date,
+        symbol: sym,
+        action,
+        qty,
+        price: +price.toFixed(2),
+        notes,
+        source: 'local'
+      };
+
+      state.activeSymbol = sym;
+      commitTrade(trade, deductCash);
+      closeModal('addTradeModal');
+    }
+
+    function commitTrade(trade, adjustCash) {
+      state.trades.push(trade);
+      if (adjustCash) {
+        const val = trade.qty * trade.price;
+        if (trade.action === 'BUY') {
+          state.cashReserve = Math.max(0, state.cashReserve - val);
+        } else {
+          state.cashReserve += val;
+        }
+        if (state.ui.deployCash > state.cashReserve) {
+          state.ui.deployCash = Math.floor(state.cashReserve / 5000) * 5000;
+        }
+      }
+      state.lastSavedTrade = trade;
+      saveState();
+      renderAll();
+      showPostSaveBar(trade);
+
+      if (state.sheetConfig.webAppUrl) {
+        pushTradeToAppsScript(trade);
+      } else {
+        showToast(`${trade.action} ${trade.qty} ${trade.symbol} saved! Use 1-click Copy Row to paste into Google Sheet.`);
+      }
+    }
+
+    function showPostSaveBar(trade) {
+      const bar = document.getElementById('postSaveBar');
+      const title = document.getElementById('postSaveTitle');
+      const preview = document.getElementById('postSaveRowPreview');
+      const openBtn = document.getElementById('openLinkedSheetBtn');
+      const totalVal = (trade.qty * trade.price).toFixed(2);
+      title.textContent = `Logged: ${trade.action} ${trade.qty} ${trade.symbol} @ ${formatINR(trade.price)}`;
+      preview.textContent = `${trade.date}  |  ${trade.symbol}  |  ${trade.action}  |  ${trade.qty}  |  ${trade.price}  |  ${totalVal}  |  ${trade.notes || '-'}`;
+      openBtn.style.display = state.sheetConfig.sheetId ? 'inline-flex' : 'none';
+      bar.style.display = 'flex';
+    }
+
+    function buildSheetTSVRow(trade) {
+      const totalVal = (trade.qty * trade.price).toFixed(2);
+      return [trade.date, trade.symbol, trade.action, trade.qty, trade.price, totalVal, trade.notes || ''].join('\t');
+    }
+
+    function copyLastTradeRowForSheet() {
+      if (!state.lastSavedTrade) {
+        showToast('No recent trade to copy.', true);
+        return;
+      }
+      copyTextToClipboard(
+        buildSheetTSVRow(state.lastSavedTrade),
+        'Row copied! Paste directly into the next empty row of your Google Sheet "Trades" tab.'
+      );
+    }
+
+    function copySingleTradeRow(tradeId) {
+      const t = state.trades.find(x => x.id === tradeId);
+      if (!t) return;
+      copyTextToClipboard(buildSheetTSVRow(t), `Copied ${t.symbol} trade row for Google Sheet!`);
+    }
+
+    function deleteTradeRow(tradeId) {
+      const idx = state.trades.findIndex(x => x.id === tradeId);
+      if (idx === -1) return;
+      const removed = state.trades.splice(idx, 1)[0];
+      saveState();
+      renderAll();
+      showToast(`Deleted ${removed.action} ${removed.qty} ${removed.symbol} from ledger.`);
+    }
+
+    function openLinkedGoogleSheet() {
+      if (!state.sheetConfig.sheetId) return;
+      window.open(`https://docs.google.com/spreadsheets/d/${state.sheetConfig.sheetId}/edit`, '_blank', 'noopener');
+    }
+
+    // =========================================================================
+    // 8. MANUAL PRICE, STOCK SWITCHING, NEWS & JSON/CSV EXPORT
+    // =========================================================================
+    function selectActiveStock(symbol) {
+      if (!state.stocks[symbol]) return;
+      state.activeSymbol = symbol;
+      const stk = state.stocks[symbol];
+      state.ui.splitDipPrice = stk.stopLoss || +(stk.price * 0.985).toFixed(2);
+      state.ui.customPrice = stk.price;
+      saveState();
+      renderAll();
+    }
+
+    function applyQuickManualPrice() {
+      const val = parseFloat(document.getElementById('quickPriceInput').value);
+      if (isNaN(val) || val <= 0) {
+        showToast('Enter a valid price in ₹.', true);
+        return;
+      }
+      const stk = state.stocks[state.activeSymbol];
+      if (!stk) return;
+      stk.price = +val.toFixed(2);
+      if (stk.prevClose > 0) {
+        stk.changePct = +(((stk.price - stk.prevClose) / stk.prevClose) * 100).toFixed(2);
+      }
+      if (stk.price > stk.high) stk.high = stk.price;
+      if (stk.low === 0 || stk.price < stk.low) stk.low = stk.price;
+      stk.quoteSource = 'MANUAL SET';
+      stk.intradaySeries = [...(stk.intradaySeries || []).slice(-29), stk.price];
+      saveState();
+      renderAll();
+      showToast(`${stk.symbol} live price set to ${formatINR(stk.price)}.`);
+    }
+
+    function addManualHeadline() {
+      const input = document.getElementById('manualHeadlineInput');
+      const text = (input.value || '').trim();
+      if (!text) return;
+      const { tier, score } = scoreHeadlineNLP(text);
+      state.news.unshift({
+        id: 'n_' + Date.now(),
+        symbol: state.activeSymbol,
+        headline: text,
+        tier,
+        score,
+        date: 'Today',
+        muted: false
+      });
+      input.value = '';
+      saveState();
+      renderAll();
+      showToast(`Headline scored: Tier ${tier} (${score >= 0 ? '+' : ''}${score} pts).`);
+    }
+
+    function toggleNewsMute(id) {
+      const item = state.news.find(n => n.id === id);
+      if (!item) return;
+      item.muted = !item.muted;
+      saveState();
+      renderAll();
+    }
+
+    function deleteNewsItem(id) {
+      state.news = state.news.filter(n => n.id !== id);
+      saveState();
+      renderAll();
+    }
+
+    function exportBackupJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nse_portfolio_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Portfolio JSON backup downloaded.');
+    }
+
+    function importBackupJSON(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (!imported || !Array.isArray(imported.trades)) {
+            throw new Error('Invalid backup format.');
+          }
+          state = { ...createDefaultState(), ...imported };
+          saveState();
+          renderAll();
+          showToast('Portfolio backup restored successfully!');
+        } catch (err) {
+          showToast('Import failed: ' + err.message, true);
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    function exportLedgerCSV() {
+      const headers = ['Date', 'Symbol', 'Action', 'Qty', 'Price', 'TotalValue', 'Notes'];
+      const rows = state.trades.map(t => [
+        t.date,
+        t.symbol,
+        t.action,
+        t.qty,
+        t.price,
+        (t.qty * t.price).toFixed(2),
+        `"${String(t.notes || '').replace(/"/g, '""')}"`
+      ].join(','));
+      const csv = [headers.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nse_trades_ledger_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Trade Ledger CSV exported.');
+    }
+
+    // =========================================================================
+    // 9. TWO-WAY GOOGLE SHEET SYNC ENGINE (JSONP READER + APPS SCRIPT WRITER)
+    // =========================================================================
+    function extractSheetId(input) {
+      const str = String(input || '').trim();
+      if (!str) return '';
+      const match = str.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      if (match) return match[1];
+      if (/^[a-zA-Z0-9-_]{20,}$/.test(str)) return str;
+      return '';
+    }
+
+    function populateSheetSyncModal() {
+      document.getElementById('sheetUrlInput').value = state.sheetConfig.sheetId
+        ? `https://docs.google.com/spreadsheets/d/${state.sheetConfig.sheetId}/edit`
+        : '';
+      document.getElementById('sheetSyncModeSelect').value = state.sheetConfig.syncMode || 'merge';
+      document.getElementById('webAppUrlInput').value = state.sheetConfig.webAppUrl || '';
+      document.getElementById('sheetReadStatus').textContent = state.sheetConfig.sheetId
+        ? `Linked Sheet ID: ${state.sheetConfig.sheetId}`
+        : 'Not connected yet.';
+      document.getElementById('sheetWriteStatus').textContent = state.sheetConfig.webAppUrl
+        ? `Connected Writer: ${state.sheetConfig.webAppUrl.slice(0, 52)}...`
+        : 'Optional: Paste deployed /exec URL to push new trades automatically.';
+    }
+
+    function fetchGvizSheet(sheetId, sheetName) {
+      return new Promise((resolve, reject) => {
+        const cbName = '__gvizCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+        const script = document.createElement('script');
+        let settled = false;
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+          if (script.parentNode) script.parentNode.removeChild(script);
+        };
+
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(`Timeout reading "${sheetName}" (blocked in chat sandbox or sheet not public)`));
+        }, 8500);
+
+        window[cbName] = function(resp) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (!resp || resp.status === 'error') {
+            reject(new Error((resp && resp.errors && resp.errors[0] && resp.errors[0].detailed_message) || 'Sheet query error'));
+            return;
+          }
+          resolve(resp.table);
+        };
+
+        script.onerror = function() {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(`Network blocked while reaching Google Sheet "${sheetName}"`));
+        };
+
+        script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?sheet=${encodeURIComponent(sheetName)}&tqx=out:json;responseHandler:${cbName}&_=${Date.now()}`;
+        document.head.appendChild(script);
+      });
+    }
+
+    function parseGvizRows(table) {
+      if (!table || !Array.isArray(table.rows)) return [];
+      const cols = (table.cols || []).map(c => String(c.label || c.id || '').trim().toLowerCase());
+      const rows = table.rows.map(r => (r.c || []).map(cell => (cell ? (cell.v !== null && cell.v !== undefined ? cell.v : '') : '')));
+
+      // If Google Sheets returned header names inside row 0 instead of cols.label
+      let headers = cols;
+      let dataRows = rows;
+      const hasNamedCols = cols.some(c => /(symbol|price|date|qty|action)/.test(c));
+      if (!hasNamedCols && rows.length > 0) {
+        headers = rows[0].map(v => String(v || '').trim().toLowerCase());
+        dataRows = rows.slice(1);
+      }
+
+      return dataRows.map(r => {
+        const obj = {};
+        headers.forEach((h, i) => { obj[h] = r[i]; });
+        obj._raw = r;
+        return obj;
+      });
+    }
+
+    function setSyncStatus(isLive, msg) {
+      const dot = document.getElementById('syncPulseDot');
+      const txt = document.getElementById('syncStatusText');
+      if (!dot || !txt) return;
+      dot.className = 'pulse-dot ' + (isLive ? 'pulse-green' : 'pulse-amber');
+      txt.style.color = isLive ? 'var(--emerald)' : 'var(--amber)';
+      txt.textContent = msg;
+    }
+
+    async function syncFromGoogleSheet(isManual = false) {
+      if (isSyncing) return;
+      const sheetId = state.sheetConfig.sheetId;
+      if (!sheetId) {
+        setSyncStatus(false, 'LOCAL MODE • Click "Sheet Sync Setup" to connect your Google Sheet');
+        if (isManual) openModal('sheetSyncModal');
+        return;
+      }
+
+      isSyncing = true;
+      setSyncStatus(false, 'SYNCING • Fetching Google Sheet...');
+
+      try {
+        // 1. Read live prices from Sheet1
+        const priceTable = await fetchGvizSheet(sheetId, 'Sheet1');
+        const priceRows = parseGvizRows(priceTable);
+        let updatedCount = 0;
+
+        for (const r of priceRows) {
+          const sym = String(r.symbol || r._raw[0] || '').trim().toUpperCase();
+          const price = parseFloat(r.price !== undefined ? r.price : r._raw[1]);
+          if (!sym || sym === 'SYMBOL' || isNaN(price) || price <= 0) continue;
+
+          const stk = ensureStockExists(sym, price);
+          const changePct = parseFloat(r.changepct !== undefined ? r.changepct : r._raw[2]);
+          const high = parseFloat(r.high !== undefined ? r.high : r._raw[3]);
+          const low = parseFloat(r.low !== undefined ? r.low : r._raw[4]);
+          const vol = parseFloat(r.volume !== undefined ? r.volume : r._raw[5]);
+
+          stk.price = +price.toFixed(2);
+          if (!isNaN(changePct)) stk.changePct = +changePct.toFixed(2);
+          if (!isNaN(high) && high > 0) stk.high = +high.toFixed(2);
+          if (!isNaN(low) && low > 0) stk.low = +low.toFixed(2);
+          if (!isNaN(vol) && vol >= 0) stk.volume = vol;
+          stk.quoteSource = 'GOOGLE SHEET LIVE';
+          const series = stk.intradaySeries || [];
+          if (!series.length || series[series.length - 1] !== stk.price) {
+            stk.intradaySeries = [...series.slice(-29), stk.price];
+          }
+          updatedCount++;
+        }
+
+        // 2. Optionally read Trades tab (ignore error if user hasn't created Trades tab yet)
+        let tradesImported = 0;
+        try {
+          const tradesTable = await fetchGvizSheet(sheetId, 'Trades');
+          const tradeRows = parseGvizRows(tradesTable);
+          const sheetTrades = [];
+
+          for (const r of tradeRows) {
+            const sym = String(r.symbol || r._raw[1] || '').trim().toUpperCase();
+            const action = String(r.action || r._raw[2] || 'BUY').trim().toUpperCase();
+            const qty = parseInt(r.qty !== undefined ? r.qty : r._raw[3], 10);
+            const price = parseFloat(r.price !== undefined ? r.price : r._raw[4]);
+            if (!sym || sym === 'SYMBOL' || isNaN(qty) || qty <= 0 || isNaN(price) || price <= 0) continue;
+
+            let rawDate = r.date !== undefined ? r.date : r._raw[0];
+            let dateStr = new Date().toISOString().slice(0, 10);
+            if (typeof rawDate === 'string' && rawDate.startsWith('Date(')) {
+              const parts = rawDate.match(/\d+/g);
+              if (parts && parts.length >= 3) {
+                const y = parts[0];
+                const m = String(Number(parts[1]) + 1).padStart(2, '0');
+                const d = String(parts[2]).padStart(2, '0');
+                dateStr = `${y}-${m}-${d}`;
+              }
+            } else if (rawDate) {
+              dateStr = String(rawDate).slice(0, 10);
+            }
+
+            ensureStockExists(sym, price);
+            sheetTrades.push({
+              id: `sh_${dateStr}_${sym}_${action}_${qty}_${price}`,
+              date: dateStr,
+              symbol: sym,
+              action: action === 'SELL' ? 'SELL' : 'BUY',
+              qty,
+              price: +price.toFixed(2),
+              notes: String(r.notes !== undefined ? r.notes : (r._raw[6] || 'From Google Sheet')).trim(),
+              source: 'sheet'
+            });
+          }
+
+          if (sheetTrades.length > 0) {
+            if (state.sheetConfig.syncMode === 'mirror') {
+              state.trades = sheetTrades;
+              tradesImported = sheetTrades.length;
+            } else {
+              const existingKeys = new Set(state.trades.map(t => `${t.date}|${t.symbol}|${t.action}|${t.qty}|${Number(t.price).toFixed(2)}`));
+              for (const st of sheetTrades) {
+                const k = `${st.date}|${st.symbol}|${st.action}|${st.qty}|${Number(st.price).toFixed(2)}`;
+                if (!existingKeys.has(k)) {
+                  state.trades.push(st);
+                  existingKeys.add(k);
+                  tradesImported++;
+                }
+              }
+            }
+          }
+        } catch (_) {
+          // Trades tab is optional
+        }
+
+        saveState();
+        renderAll();
+
+        const timeStr = new Date().toLocaleTimeString('en-IN', { hour12: false });
+        setSyncStatus(true, `LIVE • Sheet Synced ${timeStr} (${updatedCount} quotes${tradesImported ? `, +${tradesImported} trades` : ''})`);
+        if (isManual) showToast(`Synced ${updatedCount} live quote(s) from Google Sheet!`);
+      } catch (err) {
+        setSyncStatus(false, 'OFFLINE / SANDBOX BLOCKED • Open HTML locally in Chrome for Live Sheet Sync');
+        if (isManual) {
+          showToast('Sheet sync blocked here (chat preview sandbox blocks external calls). Open HTML locally in your browser.', true);
+        }
+      } finally {
+        isSyncing = false;
+      }
+    }
+
+    async function testAndSaveSheetReader() {
+      const input = document.getElementById('sheetUrlInput').value;
+      const id = extractSheetId(input);
+      const statusEl = document.getElementById('sheetReadStatus');
+      if (!id) {
+        statusEl.style.color = 'var(--rose)';
+        statusEl.textContent = 'Invalid Google Sheet URL or ID.';
+        return;
+      }
+      state.sheetConfig.sheetId = id;
+      state.sheetConfig.syncMode = document.getElementById('sheetSyncModeSelect').value;
+      saveState();
+
+      statusEl.style.color = 'var(--sky)';
+      statusEl.textContent = 'Testing connection to Sheet1...';
+      await syncFromGoogleSheet(false);
+
+      const stk = state.stocks[state.activeSymbol];
+      if (stk && stk.quoteSource === 'GOOGLE SHEET LIVE') {
+        statusEl.style.color = 'var(--emerald)';
+        statusEl.textContent = `Connected! Live ${stk.symbol} price from Sheet1: ${formatINR(stk.price)}`;
+        showToast('Google Sheet live feed connected!');
+      } else {
+        statusEl.style.color = 'var(--amber)';
+        statusEl.textContent = 'Saved Sheet ID. Note: Chat preview blocks external network calls—save & open this HTML file locally in Chrome to activate live sync.';
+      }
+    }
+
+    function pushTradeToAppsScript(trade) {
+      const url = state.sheetConfig.webAppUrl;
+      if (!url) return;
+      try {
+        const params = new URLSearchParams({
+          date: trade.date,
+          symbol: trade.symbol,
+          action: trade.action,
+          qty: String(trade.qty),
+          price: String(trade.price),
+          notes: trade.notes || ''
+        });
+        fetch(`${url}?${params.toString()}`, { method: 'GET', mode: 'no-cors' })
+          .then(() => showToast(`Trade saved & pushed to Google Sheet ("Trades" tab)!`))
+          .catch(() => showToast('Trade saved locally. Use 1-Click Copy Row if Apps Script was blocked.', true));
+      } catch (err) {
+        showToast('Trade saved locally. Copy Row button is ready above.', true);
+      }
+    }
+
+    function testAndSaveWebAppWriter() {
+      const url = (document.getElementById('webAppUrlInput').value || '').trim();
+      const statusEl = document.getElementById('sheetWriteStatus');
+      if (!url || !url.startsWith('https://script.google.com/')) {
+        statusEl.style.color = 'var(--rose)';
+        statusEl.textContent = 'Enter a valid https://script.google.com/macros/s/.../exec URL.';
+        return;
+      }
+      state.sheetConfig.webAppUrl = url;
+      saveState();
+      statusEl.style.color = 'var(--emerald)';
+      statusEl.textContent = 'Apps Script Writer URL saved! New site trades will push to your "Trades" tab.';
+      showToast('Apps Script writer URL saved.');
+    }
+
+    function disconnectGoogleSheet() {
+      state.sheetConfig.sheetId = '';
+      state.sheetConfig.webAppUrl = '';
+      saveState();
+      populateSheetSyncModal();
+      setSyncStatus(false, 'LOCAL MODE • Sheet sync disconnected');
+      showToast('Disconnected Google Sheet sync.');
+    }
+
+    function copySheet1Formulas() {
+      const syms = Object.keys(state.stocks);
+      const lines = ['Symbol\tPrice\tChangePct\tHigh\tLow\tVolume'];
+      syms.forEach((s, idx) => {
+        const r = idx + 2;
+        lines.push(`${s}\t=GOOGLEFINANCE("NSE:"&A${r},"price")\t=GOOGLEFINANCE("NSE:"&A${r},"changepct")\t=GOOGLEFINANCE("NSE:"&A${r},"high")\t=GOOGLEFINANCE("NSE:"&A${r},"low")\t=GOOGLEFINANCE("NSE:"&A${r},"volume")`);
+      });
+      copyTextToClipboard(lines.join('\n'), 'Copied Sheet1 GOOGLEFINANCE formulas! Paste into cell A1.');
+    }
+
+    function copyAppsScriptCode() {
+      const code = document.getElementById('appsScriptCode').textContent;
+      copyTextToClipboard(code, 'Apps Script copied! Paste into Extensions → Apps Script.');
+    }
+
+    function setupAutoRefreshTimer() {
+      if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+      const sec = Number(state.refreshSeconds) || 0;
+      if (sec > 0) {
+        autoRefreshTimer = setInterval(() => {
+          syncFromGoogleSheet(false);
+        }, sec * 1000);
+      }
+    }
+
+    // =========================================================================
+    // 10. DUAL-MODE CHART (HIGH-DPI PORTFOLIO CANVAS + TRADINGVIEW EMBED)
+    // =========================================================================
+    function setChartMode(mode) {
+      state.ui.chartMode = mode;
+      saveState();
+      const canvas = document.getElementById('levelsCanvas');
+      const tv = document.getElementById('tvIframe');
+      const legend = document.getElementById('canvasLegend');
+      document.getElementById('chartTabCanvas').classList.toggle('active', mode === 'canvas');
+      document.getElementById('chartTabTV').classList.toggle('active', mode === 'tv');
+
+      if (mode === 'tv') {
+        canvas.style.display = 'none';
+        legend.style.display = 'none';
+        tv.style.display = 'block';
+        const tvSym = encodeURIComponent(`BSE:${state.activeSymbol}`);
+        const desiredSrc = `https://s.tradingview.com/widgetembed/?symbol=${tvSym}&interval=15&hidesidetoolbar=1&symboledit=0&saveimage=0&theme=dark&style=1&timezone=Asia%2FKolkata&locale=en`;
+        if (tv.src !== desiredSrc) tv.src = desiredSrc;
+      } else {
+        tv.style.display = 'none';
+        canvas.style.display = 'block';
+        legend.style.display = 'flex';
+        drawLevelsCanvas();
+      }
+    }
+
+    function drawLevelsCanvas() {
+      if (state.ui.chartMode !== 'canvas') return;
+      const canvas = document.getElementById('levelsCanvas');
+      const wrap = document.getElementById('chartContainer');
+      if (!canvas || !wrap) return;
+
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const W = rect.width;
+      const H = rect.height;
+      const pad = { top: 22, right: 78, bottom: 26, left: 16 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      const holdings = computeHoldingsFromLedger();
+      const stk = state.stocks[state.activeSymbol];
+      const hold = holdings.bySymbol[state.activeSymbol] || { qty: 0, avgPrice: 0, netBreakeven: 0 };
+      const sim = getSimulationData(holdings);
+      const series = (stk.intradaySeries && stk.intradaySeries.length >= 2) ? stk.intradaySeries : [stk.price, stk.price];
+
+      const overlays = [
+        { label: 'SL', val: stk.stopLoss, color: '#f43f5e' },
+        { label: '100-EMA', val: stk.ema100, color: '#10b981' },
+        { label: '50-EMA', val: stk.ema50, color: '#34d399' },
+        { label: '200-EMA', val: stk.ema200, color: '#38bdf8' }
+      ];
+      if (hold.qty > 0) {
+        overlays.push({ label: 'Avg', val: hold.avgPrice, color: '#fb7185' });
+        overlays.push({ label: 'Net BE', val: hold.netBreakeven, color: '#f59e0b' });
+      }
+      if (sim.extraQty > 0 && sim.newNetBe > 0) {
+        overlays.push({ label: 'Post-Avg BE', val: sim.newNetBe, color: '#fbbf24' });
+      }
+
+      const allVals = [...series, ...overlays.map(o => o.val).filter(v => v > 0)];
+      let minVal = Math.min(...allVals);
+      let maxVal = Math.max(...allVals);
+      const spread = Math.max(5, maxVal - minVal);
+      minVal -= spread * 0.12;
+      maxVal += spread * 0.12;
+
+      const yFor = v => pad.top + ((maxVal - v) / (maxVal - minVal)) * plotH;
+      const xFor = i => pad.left + (i / Math.max(1, series.length - 1)) * plotW;
+
+      // Background & Grid
+      ctx.fillStyle = '#070d19';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 4; g++) {
+        const y = pad.top + (g / 4) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+        const priceTick = maxVal - (g / 4) * (maxVal - minVal);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.fillText('₹' + priceTick.toFixed(0), W - pad.right + 6, y + 3);
+      }
+
+      // Dashed Level Overlays
+      overlays.forEach(o => {
+        if (!o.val || o.val <= 0) return;
+        const y = yFor(o.val);
+        ctx.save();
+        ctx.strokeStyle = o.color;
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+        ctx.fillStyle = o.color;
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(`${o.label} ${o.val.toFixed(0)}`, pad.left + 4, Math.max(pad.top + 10, y - 3));
+        ctx.restore();
+      });
+
+      // Area Gradient under Intraday Price Curve
+      const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+
+      ctx.beginPath();
+      series.forEach((v, i) => {
+        const x = xFor(i);
+        const y = yFor(v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(xFor(series.length - 1), pad.top + plotH);
+      ctx.lineTo(xFor(0), pad.top + plotH);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Main Price Line
+      ctx.beginPath();
+      lastHoverPoints = [];
+      series.forEach((v, i) => {
+        const x = xFor(i);
+        const y = yFor(v);
+        lastHoverPoints.push({ x, y, price: v, idx: i });
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Live Price Dot & Tag
+      const lastPt = lastHoverPoints[lastHoverPoints.length - 1];
+      if (lastPt) {
+        ctx.beginPath();
+        ctx.arc(lastPt.x, lastPt.y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#10b981';
+        ctx.fill();
+        ctx.strokeStyle = '#070d19';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(W - pad.right + 2, lastPt.y - 9, pad.right - 6, 18);
+        ctx.fillStyle = '#05131a';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText('₹' + lastPt.price.toFixed(1), W - pad.right + 6, lastPt.y + 3);
+      }
+    }
+
+    // =========================================================================
+    // 11. MASTER RENDERERS
+    // =========================================================================
+    function renderSimulator(holdings) {
+      const stk = state.stocks[state.activeSymbol];
+      const sim = getSimulationData(holdings);
+
+      document.getElementById('tabSplit').classList.toggle('active', state.ui.deployMode === 'split');
+      document.getElementById('tabSingle').classList.toggle('active', state.ui.deployMode === 'single');
+      document.getElementById('tabCustom').classList.toggle('active', state.ui.deployMode === 'custom');
+
+      document.getElementById('sliderDeployBox').style.display = state.ui.deployMode === 'custom' ? 'none' : 'flex';
+      document.getElementById('splitPriceRow').style.display = state.ui.deployMode === 'split' ? 'flex' : 'none';
+      document.getElementById('customDeployBox').style.display = state.ui.deployMode === 'custom' ? 'grid' : 'none';
+
+      const slider = document.getElementById('deployCashSlider');
+      slider.max = Math.max(50000, Math.round(state.cashReserve));
+      slider.value = Math.min(slider.max, state.ui.deployCash);
+      document.getElementById('deployCashLabel').textContent = formatINR(state.ui.deployCash, 0);
+      document.getElementById('splitDipInput').value = state.ui.splitDipPrice;
+      document.getElementById('customQtyInput').value = state.ui.customQty;
+      document.getElementById('customPriceInput').value = state.ui.customPrice;
+      document.getElementById('stcgToggle').checked = !!state.ui.includeSTCG;
+
+      document.getElementById('simExtraSh').textContent = `+${sim.extraQty} sh`;
+      document.getElementById('simExtraCost').textContent = formatINR(sim.extraCost, 0);
+      document.getElementById('simTotalSh').textContent = `${sim.newTotalQty} sh`;
+      document.getElementById('simTotalInv').textContent = formatINR(sim.newTotalInv, 0);
+      document.getElementById('simNewAvg').textContent = formatINR(sim.newAvg);
+      document.getElementById('simAvgDrop').textContent = sim.avgDrop <= 0
+        ? `${sim.avgDrop.toFixed(2)}/sh`
+        : `+${sim.avgDrop.toFixed(2)}/sh`;
+      document.getElementById('simNewBe').textContent = formatINR(sim.newNetBe);
+
+      // Scaled Exit Summary (50% at Target 1 + 50% at Target 2)
+      const qHalf1 = Math.floor(sim.newTotalQty / 2);
+      const qHalf2 = sim.newTotalQty - qHalf1;
+      const t1 = stk.target1;
+      const t2 = stk.target2;
+      const scaledVal = qHalf1 * t1 + qHalf2 * t2;
+      const scaledGross = scaledVal - sim.newTotalInv;
+      const scaledCharges = sim.newTotalInv * BUY_CHARGE_RATE + scaledVal * SELL_CHARGE_RATE + (2 * DP_CHARGE);
+      const scaledPreTax = scaledGross - scaledCharges;
+      const scaledFinal = state.ui.includeSTCG && scaledPreTax > 0 ? scaledPreTax * 0.8 : scaledPreTax;
+
+      document.getElementById('scaledPlanText').textContent = `${qHalf1} sh @ ₹${t1.toFixed(0)} + ${qHalf2} sh @ ₹${t2.toFixed(0)}`;
+      const scaledNetEl = document.getElementById('scaledPlanNet');
+      scaledNetEl.textContent = `${formatSignedINR(scaledFinal, 0)} ${state.ui.includeSTCG ? 'Post-STCG' : 'Net'}`;
+      scaledNetEl.className = 'mono ' + (scaledFinal >= 0 ? 'text-emerald' : 'text-rose');
+
+      // Exit Target Projection Table
+      const baseTarget = Math.round(Math.max(sim.newNetBe, stk.price) / 5) * 5;
+      const exitPrices = [
+        Math.max(5, baseTarget - 5),
+        baseTarget,
+        baseTarget + 5,
+        Math.round(stk.target1),
+        Math.round(stk.target2)
+      ];
+      const uniqueTargets = [...new Set(exitPrices)].sort((a, b) => a - b);
+
+      const tbody = document.getElementById('exitTableBody');
+      tbody.innerHTML = uniqueTargets.map(tp => {
+        const m = calcExitMetrics(sim.newTotalQty, sim.newTotalInv, tp, 1);
+        const netCls = m.preTaxNet >= 0 ? 'text-emerald' : 'text-rose';
+        const stcgCls = m.postStcgNet >= 0 ? 'text-emerald' : 'text-rose';
+        return `
+          <tr>
+            <td><strong>${formatINR(tp, 0)}</strong></td>
+            <td class="text-right ${m.grossPnl >= 0 ? 'text-emerald' : 'text-rose'}">${formatSignedINR(m.grossPnl, 0)}</td>
+            <td class="text-right text-muted">${formatINR(m.totalCharges, 0)}</td>
+            <td class="text-right ${netCls}"><strong>${formatSignedINR(m.preTaxNet, 0)}</strong></td>
+            <td class="text-right ${stcgCls}">${formatSignedINR(m.postStcgNet, 0)}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderAll() {
+      const holdings = computeHoldingsFromLedger();
+      const sym = state.activeSymbol;
+      const stk = ensureStockExists(sym, 100);
+      const hold = holdings.bySymbol[sym] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
+      const sig = evaluateSignal(sym, holdings);
+
+      // Browser tab title & header badge
+      document.title = `${formatINR(stk.price)} ${sym} | NSE Two-Way Sheet Terminal v5.0`;
+      document.getElementById('headerActiveBadge').textContent = sym;
+      document.getElementById('quickPriceInput').placeholder = stk.price.toFixed(2);
+      document.getElementById('refreshIntervalSelect').value = String(state.refreshSeconds);
+
+      // Section 1: Overall Portfolio Strip
+      document.getElementById('portTotalInvested').textContent = formatINR(holdings.totalInvested);
+      document.getElementById('portHoldingsCount').textContent = `${holdings.activeHoldingsCount} Active Holding${holdings.activeHoldingsCount === 1 ? '' : 's'}`;
+      document.getElementById('portMarketValue').textContent = formatINR(holdings.totalMarketValue);
+      document.getElementById('portActiveMeta').textContent = `Active: ${sym}`;
+
+      const pnlEl = document.getElementById('portUnrealizedPnl');
+      const pctEl = document.getElementById('portUnrealizedPct');
+      pnlEl.textContent = formatSignedINR(holdings.totalUnrealizedPnl, 2);
+      pnlEl.className = 'kpi-value mono ' + (holdings.totalUnrealizedPnl >= 0 ? 'text-emerald' : 'text-rose');
+      pctEl.textContent = `${holdings.totalUnrealizedPct >= 0 ? '+' : ''}${holdings.totalUnrealizedPct.toFixed(2)}%`;
+      pctEl.className = 'kpi-meta mono ' + (holdings.totalUnrealizedPnl >= 0 ? 'text-emerald' : 'text-rose');
+
+      document.getElementById('portCashReserve').textContent = formatINR(state.cashReserve);
+      const realEl = document.getElementById('portRealizedPnl');
+      realEl.textContent = formatSignedINR(holdings.totalRealizedPnl, 2);
+      realEl.className = 'kpi-value mono ' + (holdings.totalRealizedPnl > 0 ? 'text-emerald' : (holdings.totalRealizedPnl < 0 ? 'text-rose' : 'text-muted'));
+
+      // Section 2: All Holdings Switcher Table
+      const holdingsBody = document.getElementById('holdingsTableBody');
+      const sortedSymbols = Object.keys(holdings.bySymbol).sort((a, b) => {
+        if (a === sym) return -1;
+        if (b === sym) return 1;
+        return holdings.bySymbol[b].invested - holdings.bySymbol[a].invested;
+      });
+
+      holdingsBody.innerHTML = sortedSymbols.map(s => {
+        const h = holdings.bySymbol[s];
+        const st = state.stocks[s];
+        const sSig = evaluateSignal(s, holdings);
+        const dayCls = st.changePct >= 0 ? 'text-emerald' : 'text-rose';
+        const uCls = h.unrealizedPnl >= 0 ? 'text-emerald' : 'text-rose';
+        return `
+          <tr class="holding-row ${s === sym ? 'active-row' : ''}" onclick="selectActiveStock('${escapeHtml(s)}')">
+            <td><strong>${escapeHtml(s)}</strong></td>
+            <td class="text-right">${formatINR(st.price)}</td>
+            <td class="text-right ${dayCls}">${st.changePct >= 0 ? '+' : ''}${st.changePct.toFixed(2)}%</td>
+            <td class="text-right">${h.qty}</td>
+            <td class="text-right">${h.qty > 0 ? formatINR(h.avgPrice) : '-'}</td>
+            <td class="text-right text-amber">${h.qty > 0 ? formatINR(h.netBreakeven) : '-'}</td>
+            <td class="text-right ${uCls}">${h.qty > 0 ? `${formatSignedINR(h.unrealizedPnl, 0)} (${h.unrealizedPct.toFixed(1)}%)` : '-'}</td>
+            <td><span class="badge ${sSig.badgeClass}">${escapeHtml(sSig.label.split(' ')[0])} ${sSig.score >= 0 ? '+' : ''}${sSig.score}</span></td>
+          </tr>`;
+      }).join('');
+
+      // Section 3: Active Stock Quote & Technicals
+      document.getElementById('activeStockTitle').textContent = sym;
+      document.getElementById('activeStockSub').textContent = `${stk.name} • NSE Equity`;
+      const srcBadge = document.getElementById('quoteSourceBadge');
+      srcBadge.textContent = stk.quoteSource || 'LOCAL / REF';
+      srcBadge.className = 'badge ' + (stk.quoteSource === 'GOOGLE SHEET LIVE' ? 'badge-emerald' : 'badge-amber');
+      document.getElementById('fallingKnifePill').style.display = sig.fallingKnife ? 'inline-flex' : 'none';
+
+      document.getElementById('livePriceDisplay').textContent = formatINR(stk.price);
+      const dayEl = document.getElementById('dayChangeDisplay');
+      dayEl.textContent = `${stk.changePct >= 0 ? '+' : ''}${stk.changePct.toFixed(2)}% Today`;
+      dayEl.className = 'mono ' + (stk.changePct >= 0 ? 'text-emerald' : 'text-rose');
+
+      const vsAvgEl = document.getElementById('vsAvgDisplay');
+      if (hold.qty > 0) {
+        const diff = stk.price - hold.avgPrice;
+        const diffPct = (diff / hold.avgPrice) * 100;
+        vsAvgEl.textContent = `${formatSignedINR(diff, 2)} (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(2)}%)`;
+        vsAvgEl.className = 'mono ' + (diff >= 0 ? 'text-emerald' : 'text-rose');
+      } else {
+        vsAvgEl.textContent = 'No open qty';
+        vsAvgEl.className = 'mono text-muted';
+      }
+
+      document.getElementById('ohlcHigh').textContent = formatINR(stk.high);
+      document.getElementById('ohlcLow').textContent = formatINR(stk.low);
+      document.getElementById('ohlcVol').textContent = formatVolume(stk.volume);
+      document.getElementById('techSL').textContent = formatINR(stk.stopLoss);
+      document.getElementById('techEma20').textContent = formatINR(stk.ema20);
+      document.getElementById('techEma50').textContent = formatINR(stk.ema50);
+      document.getElementById('techEma100').textContent = formatINR(stk.ema100);
+      document.getElementById('techEma200').textContent = formatINR(stk.ema200);
+      document.getElementById('eventGateText').textContent = stk.eventGateLabel || 'Binary Event Risk Gate';
+      document.getElementById('eventGateToggle').checked = !!stk.eventGateEnabled;
+
+      // Section 3B: 4-Pillar Decision Banner
+      const banner = document.getElementById('decisionBanner');
+      banner.className = `decision-banner ${sig.cssClass}`;
+      document.getElementById('decisionSignalText').textContent = sig.label;
+      document.getElementById('compositeScoreDisplay').textContent = `${sig.score >= 0 ? '+' : ''}${sig.score} / 100`;
+      document.getElementById('decisionDirective').textContent = sig.directive;
+
+      const rrBadge = document.getElementById('rrBadge');
+      rrBadge.textContent = sig.rrRatio > 0 ? `R:R ${sig.rrRatio} : 1` : 'SL BREACHED';
+      rrBadge.className = 'badge ' + (sig.rrRatio >= 2 ? 'badge-emerald' : (sig.rrRatio > 0 ? 'badge-amber' : 'badge-rose'));
+
+      document.getElementById('pillarsGrid').innerHTML = sig.pillars.map(pl => {
+        const pct = Math.max(4, Math.min(100, Math.round((pl.score + 100) / 2)));
+        const col = pl.score >= 15 ? 'var(--emerald)' : (pl.score <= -15 ? 'var(--rose)' : 'var(--amber)');
+        return `
+          <div class="pillar-card">
+            <div style="display:flex; justify-content:space-between; font-size:11px; font-weight:700;">
+              <span>${escapeHtml(pl.name)}</span>
+              <span class="mono" style="color:${col};">${pl.score >= 0 ? '+' : ''}${pl.score}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${col};"></div></div>
+            <div style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(pl.reason)}</div>
+          </div>`;
+      }).join('');
+
+      // Section 4: Chart + Simulator
+      document.getElementById('chartTabTV').textContent = `Live TradingView (BSE:${sym})`;
+      renderSimulator(holdings);
+      setChartMode(state.ui.chartMode);
+
+      // Section 5A: News List
+      const symNews = state.news.filter(n => !n.symbol || n.symbol === sym);
+      const newsBadge = document.getElementById('newsScoreBadge');
+      newsBadge.textContent = `News: ${sig.rawNewsSum >= 0 ? '+' : ''}${sig.rawNewsSum}`;
+      newsBadge.className = 'badge ' + (sig.rawNewsSum > 5 ? 'badge-emerald' : (sig.rawNewsSum < -5 ? 'badge-rose' : 'badge-amber'));
+
+      document.getElementById('newsListContainer').innerHTML = symNews.length
+        ? symNews.map(n => {
+            const scCls = n.score > 0 ? 'badge-emerald' : (n.score < 0 ? 'badge-rose' : 'badge-muted');
+            return `
+              <div class="news-card ${n.muted ? 'muted' : ''}">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <div style="display:flex; gap:5px; align-items:center;">
+                    <span class="badge badge-sky">Tier ${n.tier}</span>
+                    <span class="badge ${scCls}">${n.score >= 0 ? '+' : ''}${n.score} pts</span>
+                    <span class="mono text-muted" style="font-size:10px;">${escapeHtml(n.date || '')}</span>
+                  </div>
+                  <div style="display:flex; gap:4px;">
+                    <button class="btn-secondary btn-xs" onclick="toggleNewsMute('${escapeHtml(n.id)}')">${n.muted ? 'Unmute' : 'Mute'}</button>
+                    <button class="btn-danger btn-xs" onclick="deleteNewsItem('${escapeHtml(n.id)}')">Del</button>
+                  </div>
+                </div>
+                <div style="font-size:12px; color:var(--text-main);">${escapeHtml(n.headline)}</div>
+              </div>`;
+          }).join('')
+        : '<div class="text-muted" style="font-size:12px; padding:12px;">No headlines logged for this stock yet. Paste one above to score it.</div>';
+
+      // Section 5B: Trade Ledger Table & Filter
+      const filterEl = document.getElementById('ledgerFilterSelect');
+      const uniqueTradeSyms = ['ALL', ...new Set(state.trades.map(t => t.symbol))];
+      filterEl.innerHTML = uniqueTradeSyms.map(s => `<option value="${escapeHtml(s)}">${s === 'ALL' ? 'All Symbols' : escapeHtml(s)}</option>`).join('');
+      if (!uniqueTradeSyms.includes(state.ui.ledgerFilter)) state.ui.ledgerFilter = 'ALL';
+      filterEl.value = state.ui.ledgerFilter;
+
+      const filteredTrades = state.ui.ledgerFilter === 'ALL'
+        ? [...state.trades].reverse()
+        : state.trades.filter(t => t.symbol === state.ui.ledgerFilter).reverse();
+
+      document.getElementById('ledgerTableBody').innerHTML = filteredTrades.length
+        ? filteredTrades.map(t => `
+            <tr>
+              <td>${escapeHtml(t.date)}</td>
+              <td><strong>${escapeHtml(t.symbol)}</strong></td>
+              <td><span class="badge ${t.action === 'BUY' ? 'badge-emerald' : 'badge-rose'}">${escapeHtml(t.action)}</span></td>
+              <td class="text-right">${t.qty}</td>
+              <td class="text-right">${formatINR(t.price)}</td>
+              <td class="text-right">${formatINR(t.qty * t.price, 0)}</td>
+              <td class="text-muted" style="max-width:170px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(t.notes || '-')}</td>
+              <td class="text-right">
+                <button class="btn-sky btn-xs" onclick="copySingleTradeRow('${escapeHtml(t.id)}')" title="Copy TSV row for Google Sheet">Copy</button>
+                <button class="btn-danger btn-xs" onclick="deleteTradeRow('${escapeHtml(t.id)}')">Del</button>
+              </td>
+            </tr>`).join('')
+        : '<tr><td colspan="8" class="text-muted" style="text-align:center; padding:16px;">No trades logged yet. Click "+ Buy / Add Stock" to record a purchase.</td></tr>';
+    }
+
+    // =========================================================================
+    // 12. EVENT LISTENERS & INITIALIZATION
+    // =========================================================================
+    function bindEventListeners() {
+      document.getElementById('refreshIntervalSelect').addEventListener('change', (e) => {
+        state.refreshSeconds = parseInt(e.target.value, 10) || 0;
+        saveState();
+        setupAutoRefreshTimer();
+        showToast(state.refreshSeconds > 0 ? `Auto-sync set to every ${state.refreshSeconds}s.` : 'Auto-sync paused.');
+      });
+
+      document.getElementById('eventGateToggle').addEventListener('change', (e) => {
+        const stk = state.stocks[state.activeSymbol];
+        if (stk) {
+          stk.eventGateEnabled = e.target.checked;
+          saveState();
+          renderAll();
+        }
+      });
+
+      document.getElementById('stcgToggle').addEventListener('change', (e) => {
+        state.ui.includeSTCG = e.target.checked;
+        saveState();
+        renderSimulator(computeHoldingsFromLedger());
+      });
+
+      document.getElementById('deployCashSlider').addEventListener('input', (e) => {
+        state.ui.deployCash = parseFloat(e.target.value) || 0;
+        saveState();
+        renderSimulator(computeHoldingsFromLedger());
+        drawLevelsCanvas();
+      });
+
+      document.getElementById('splitDipInput').addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!isNaN(val) && val > 0) {
+          state.ui.splitDipPrice = val;
+          saveState();
+          renderSimulator(computeHoldingsFromLedger());
+          drawLevelsCanvas();
+        }
+      });
+
+      document.getElementById('customQtyInput').addEventListener('input', (e) => {
+        state.ui.customQty = Math.max(0, parseInt(e.target.value, 10) || 0);
+        saveState();
+        renderSimulator(computeHoldingsFromLedger());
+        drawLevelsCanvas();
+      });
+
+      document.getElementById('customPriceInput').addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!isNaN(val) && val > 0) {
+          state.ui.customPrice = val;
+          saveState();
+          renderSimulator(computeHoldingsFromLedger());
+          drawLevelsCanvas();
+        }
+      });
+
+      document.getElementById('ledgerFilterSelect').addEventListener('change', (e) => {
+        state.ui.ledgerFilter = e.target.value;
+        saveState();
+        renderAll();
+      });
+
+      document.getElementById('quickPriceInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') applyQuickManualPrice();
+      });
+
+      document.getElementById('manualHeadlineInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') addManualHeadline();
+      });
+
+      // Close modals on backdrop click or Escape key
+      document.querySelectorAll('.modal-backdrop').forEach(bd => {
+        bd.addEventListener('click', (e) => {
+          if (e.target === bd) bd.classList.remove('open');
+        });
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+        }
+      });
+
+      // Interactive canvas hover tooltip
+      const canvas = document.getElementById('levelsCanvas');
+      const tooltip = document.getElementById('chartTooltip');
+      canvas.addEventListener('mousemove', (e) => {
+        if (!lastHoverPoints.length) return;
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        let nearest = lastHoverPoints[0];
+        let minDist = Math.abs(mx - nearest.x);
+        for (const pt of lastHoverPoints) {
+          const d = Math.abs(mx - pt.x);
+          if (d < minDist) { minDist = d; nearest = pt; }
+        }
+        tooltip.style.display = 'block';
+        tooltip.style.left = Math.min(rect.width - 135, Math.max(8, nearest.x + 10)) + 'px';
+        tooltip.style.top = Math.max(8, nearest.y - 34) + 'px';
+        tooltip.textContent = `Tick #${nearest.idx + 1}: ${formatINR(nearest.price)}`;
+      });
+      canvas.addEventListener('mouseleave', () => {
+        tooltip.style.display = 'none';
+      });
+
+      window.addEventListener('resize', () => {
+        drawLevelsCanvas();
+      });
+    }
+
+    function initApp() {
+      try {
+        state = loadState();
+        bindEventListeners();
+        renderAll();
+        setupAutoRefreshTimer();
+        // Attempt initial Google Sheet sync (gracefully degrades if in chat sandbox)
+        if (state.sheetConfig.sheetId) {
+          syncFromGoogleSheet(false);
+        }
+      } catch (err) {
+        console.error('Initialization error:', err);
+        showToast('Init error: ' + err.message, true);
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>
