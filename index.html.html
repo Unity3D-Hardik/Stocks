@@ -681,6 +681,7 @@
             <button class="btn-secondary btn-xs" onclick="exportLedgerCSV()">Export CSV</button>
           </div>
         </div>
+        <div id="tradeRecoveryNotice" class="info-banner" role="status" style="display:none;"></div>
 
         <div class="table-wrap" style="max-height:420px; overflow-y:auto;">
           <table>
@@ -787,15 +788,29 @@
 
       <div class="info-banner">
         <strong>How Two-Way Sync Works:</strong><br/>
-        • <strong>Sheet → Site (Step 1):</strong> Zero-CORS JSONP reads live <code>GOOGLEFINANCE</code> prices from <code>Sheet1</code> AND any newly purchased stocks/trades you type into your <code>Trades</code> tab.<br/>
-        • <strong>Site → Sheet (Step 2):</strong> Optional 1-minute Apps Script automatically appends any trade you log in this website directly into your Google Sheet's <code>Trades</code> tab!
+        • <strong>Sheet → Site (Step 1):</strong> Read <code>Sheet1</code> prices and optional <code>Trades</code> rows using JSONP, or use an Apps Script Yahoo Finance relay for quotes.<br/>
+        • Open this file in a normal browser tab or host it. A restricted preview or network policy may block external scripts.<br/>
+        • <code>GOOGLEFINANCE</code> quotes may be delayed by up to 20 minutes. In Sheets, choose <strong>File → Settings → Calculation → On change and every minute</strong>. Polling faster does not remove provider delays.<br/>
+        • <strong>Site → Sheet (Step 2):</strong> An optional Apps Script writer appends trades. Only enable anonymous writes on a sheet where public write access is acceptable.
       </div>
 
       <!-- STEP 1: READ FROM GOOGLE SHEET -->
       <div class="kpi-box" style="display:flex; flex-direction:column; gap:9px;">
-        <div style="font-size:12.5px; font-weight:700; color:var(--emerald);">Step 1 — Read Live Prices (`Sheet1`) &amp; New Trades (`Trades`) via JSONP</div>
+        <div style="font-size:12.5px; font-weight:700; color:var(--emerald);">Step 1 — Connect Price Feed &amp; Optional Sheet Trades</div>
         <div class="field">
-          <label>Google Sheet URL or Sheet ID (Shared as "Anyone with the link → Viewer")</label>
+          <label for="priceFeedSelect">Price source</label>
+          <select id="priceFeedSelect">
+            <option value="sheet">Google Sheet (JSONP, delayed GOOGLEFINANCE)</option>
+            <option value="appsScript">Apps Script (Yahoo Finance relay)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="quoteAppUrlInput">Quote Apps Script Web App URL (required for relay source)</label>
+          <input type="text" id="quoteAppUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
+          <span class="card-sub">Deploy the script below with Execute as: Me, access: Anyone. Quote timestamps come from Yahoo; availability and delays depend on the provider.</span>
+        </div>
+        <div class="field">
+          <label>Google Sheet URL or Sheet ID (Anyone with the link → Viewer; optional with relay)</label>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <input type="text" id="sheetUrlInput" style="flex:1; min-width:220px;" placeholder="https://docs.google.com/spreadsheets/d/1abc.../edit" />
             <button class="btn-primary" onclick="testAndSaveSheetReader()">Test &amp; Save Read Sync</button>
@@ -826,10 +841,21 @@
           <li>Copy the <code>/exec</code> Web App URL and paste it below.</li>
         </ol>
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:11px; color:var(--text-muted);">Google Apps Script (Appends to `Trades` tab + inserts Col F formula):</span>
+          <span style="font-size:11px; color:var(--text-muted);">Google Apps Script (Quote relay + optional trade writer):</span>
           <button class="btn-sky btn-xs" onclick="copyAppsScriptCode()">Copy Apps Script</button>
         </div>
         <pre id="appsScriptCode" class="code-box">function appendTradeRow(p) {
+  // Leave disabled unless anonymous trade writes are acceptable.
+  var ALLOW_PUBLIC_WRITES = false;
+  if (!ALLOW_PUBLIC_WRITES) throw new Error('Public trade writes are disabled in Apps Script');
+  if (!/^[A-Z0-9&amp;._-]+$/.test(p.symbol || '') ||
+      !/^(BUY|SELL)$/.test(p.action || '') ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ||
+      !isFinite(Number(p.qty)) || Number(p.qty) &lt;= 0 ||
+      Number(p.qty) % 1 !== 0 ||
+      !isFinite(Number(p.price)) || Number(p.price) &lt;= 0) {
+    throw new Error('Invalid trade');
+  }
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName('Trades') || ss.insertSheet('Trades');
   if (sh.getLastRow() === 0) {
@@ -838,16 +864,50 @@
   var row = sh.getLastRow() + 1;
   sh.getRange(row, 1, 1, 5).setValues([[p.date, p.symbol, p.action, Number(p.qty), Number(p.price)]]);
   sh.getRange(row, 6).setFormula('=D' + row + '*E' + row);
-  sh.getRange(row, 7).setValue(p.notes || '');
+  sh.getRange(row, 7).setValue("'" + (p.notes || ''));
   return { ok: true, row: row };
 }
-function doPost(e) {
-  var p = JSON.parse(e.postData.contents || '{}');
-  return ContentService.createTextOutput(JSON.stringify(appendTradeRow(p))).setMimeType(ContentService.MimeType.JSON);
+function getQuote(symbol) {
+  var sym = String(symbol || 'RELIANCE').trim().toUpperCase();
+  if (!/^[A-Z0-9&amp;._-]+$/.test(sym)) throw new Error('Invalid NSE symbol');
+  var url = 'https://query1.finance.yahoo.com/v8/finance/chart/' +
+    encodeURIComponent(sym + '.NS') + '?interval=5m&amp;range=1d';
+  var response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  if (response.getResponseCode() !== 200) {
+    throw new Error('Yahoo Finance HTTP ' + response.getResponseCode());
+  }
+  var chart = JSON.parse(response.getContentText()).chart;
+  if (!chart || chart.error || !chart.result || !chart.result[0]) {
+    throw new Error('Yahoo Finance returned no quote');
+  }
+  var meta = chart.result[0].meta;
+  if (!meta || typeof meta.regularMarketPrice !== 'number' ||
+      !isFinite(meta.regularMarketPrice) || meta.regularMarketPrice &lt;= 0 ||
+      !meta.regularMarketTime) throw new Error('Quote price or timestamp missing');
+  return {
+    symbol: sym, price: meta.regularMarketPrice,
+    prevClose: meta.chartPreviousClose,
+    high: meta.regularMarketDayHigh, low: meta.regularMarketDayLow,
+    volume: meta.regularMarketVolume,
+    time: new Date(meta.regularMarketTime * 1000).toISOString()
+  };
 }
 function doGet(e) {
-  var p = e.parameter || {};
-  var res = p.test ? { ok: true, msg: 'Apps Script Writer Ready' } : appendTradeRow(p);
+  var p = (e &amp;&amp; e.parameter) || {};
+  if (p.callback &amp;&amp; !/^[A-Za-z_$][\w$]*$/.test(p.callback)) {
+    return ContentService.createTextOutput('Invalid callback');
+  }
+  var res;
+  try {
+    res = p.test ? { ok: true, msg: 'Apps Script Ready' }
+      : p.action === 'append' ? appendTradeRow({
+          date: p.date, symbol: p.symbol, action: p.tradeAction,
+          qty: p.qty, price: p.price, notes: p.notes
+        })
+      : getQuote(p.symbol);
+  } catch (err) {
+    res = { ok: false, error: err.message };
+  }
   var out = JSON.stringify(res);
   return p.callback
     ? ContentService.createTextOutput(p.callback + '(' + out + ')').setMimeType(ContentService.MimeType.JAVASCRIPT)
@@ -900,6 +960,7 @@ function doGet(e) {
     let autoRefreshTimer = null;
     let lastHoverPoints = [];
     let isSyncing = false;
+    let syncVersion = 0;
 
     function createDefaultState() {
       const dec10Prices = [
@@ -914,6 +975,8 @@ function doGet(e) {
         sheetConfig: {
           sheetId: '1NyCp-q_emk937z3qlXBvwUnlrdM6XXxFhndYwzE04Do',
           syncMode: 'merge', // 'merge' or 'mirror'
+          priceFeed: 'sheet',
+          quoteAppUrl: '',
           webAppUrl: ''
         },
         ui: {
@@ -1027,15 +1090,17 @@ function doGet(e) {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return defaults;
         const parsed = JSON.parse(raw);
-        return {
+        const loaded = {
           ...defaults,
           ...parsed,
           sheetConfig: { ...defaults.sheetConfig, ...(parsed.sheetConfig || {}) },
           ui: { ...defaults.ui, ...(parsed.ui || {}) },
           stocks: { ...defaults.stocks, ...(parsed.stocks || {}) },
-          trades: Array.isArray(parsed.trades) && parsed.trades.length ? parsed.trades : defaults.trades,
+          trades: Array.isArray(parsed.trades) ? parsed.trades : defaults.trades,
           news: Array.isArray(parsed.news) ? parsed.news : defaults.news
         };
+        quarantineMisreadPriceRows(loaded);
+        return loaded;
       } catch (err) {
         console.warn('Could not parse saved state, falling back to defaults:', err);
         return defaults;
@@ -1048,6 +1113,21 @@ function doGet(e) {
       } catch (err) {
         console.warn('Failed to persist state to localStorage:', err);
       }
+    }
+
+    function quarantineMisreadPriceRows(portfolio) {
+      const badRows = portfolio.trades.filter(t =>
+        t.source === 'sheet' && t.date === t.symbol &&
+        typeof t.id === 'string' && t.id.startsWith(`sh_${t.symbol}_${t.symbol}_`)
+      );
+      if (!badRows.length) return;
+      const badIds = new Set(badRows.map(t => t.id));
+      portfolio.quarantinedTrades = [
+        ...(Array.isArray(portfolio.quarantinedTrades) ? portfolio.quarantinedTrades : []),
+        ...badRows
+      ];
+      portfolio.trades = portfolio.trades.filter(t => !badIds.has(t.id));
+      console.warn(`Excluded ${badRows.length} price rows incorrectly imported as trades; retained in quarantinedTrades.`);
     }
 
     // =========================================================================
@@ -1770,6 +1850,8 @@ function doGet(e) {
       if (stk.price > stk.high) stk.high = stk.price;
       if (stk.low === 0 || stk.price < stk.low) stk.low = stk.price;
       stk.quoteSource = 'MANUAL SET';
+      stk.lastReceivedAt = null;
+      stk.quoteTime = null;
       stk.intradaySeries = [...(stk.intradaySeries || []).slice(-29), stk.price];
       saveState();
       renderAll();
@@ -1832,6 +1914,7 @@ function doGet(e) {
             throw new Error('Invalid backup format.');
           }
           state = { ...createDefaultState(), ...imported };
+          quarantineMisreadPriceRows(state);
           saveState();
           renderAll();
           showToast('Portfolio backup restored successfully!');
@@ -1883,6 +1966,8 @@ function doGet(e) {
         : '';
       document.getElementById('sheetSyncModeSelect').value = state.sheetConfig.syncMode || 'merge';
       document.getElementById('webAppUrlInput').value = state.sheetConfig.webAppUrl || '';
+      document.getElementById('priceFeedSelect').value = state.sheetConfig.priceFeed || 'sheet';
+      document.getElementById('quoteAppUrlInput').value = state.sheetConfig.quoteAppUrl || '';
       document.getElementById('sheetReadStatus').textContent = state.sheetConfig.sheetId
         ? `Linked Sheet ID: ${state.sheetConfig.sheetId}`
         : 'Not connected yet.';
@@ -1891,7 +1976,7 @@ function doGet(e) {
         : 'Optional: Paste deployed /exec URL to push new trades automatically.';
     }
 
-    function fetchGvizSheet(sheetId, sheetName) {
+    function requestJsonp(url, callbackParam, context) {
       return new Promise((resolve, reject) => {
         const cbName = '__gvizCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
         const script = document.createElement('script');
@@ -1907,30 +1992,67 @@ function doGet(e) {
           if (settled) return;
           settled = true;
           cleanup();
-          reject(new Error(`Timeout reading "${sheetName}" (blocked in chat sandbox or sheet not public)`));
-        }, 8500);
+          reject(new Error(`${context}: timed out. Check sharing/deployment permissions and browser network restrictions.`));
+        }, 15000);
 
         window[cbName] = function(resp) {
           if (settled) return;
           settled = true;
           cleanup();
-          if (!resp || resp.status === 'error') {
-            reject(new Error((resp && resp.errors && resp.errors[0] && resp.errors[0].detailed_message) || 'Sheet query error'));
+          if (!resp || resp.status === 'error' || resp.ok === false) {
+            reject(new Error((resp && (resp.error || (resp.errors && resp.errors[0] && resp.errors[0].detailed_message))) || `${context}: invalid response`));
             return;
           }
-          resolve(resp.table);
+          resolve(resp);
         };
 
         script.onerror = function() {
           if (settled) return;
           settled = true;
           cleanup();
-          reject(new Error(`Network blocked while reaching Google Sheet "${sheetName}"`));
+          reject(new Error(`${context}: network request failed. Check the URL, access permissions and browser console.`));
         };
 
-        script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?sheet=${encodeURIComponent(sheetName)}&tqx=out:json;responseHandler:${cbName}&_=${Date.now()}`;
+        const target = new URL(url);
+        target.searchParams.set(callbackParam, callbackParam === 'tqx' ? `out:json;responseHandler:${cbName}` : cbName);
+        target.searchParams.set('_', String(Date.now()));
+        script.src = target.href;
         document.head.appendChild(script);
       });
+    }
+
+    async function fetchGvizSheet(sheetId, sheetName) {
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?sheet=${encodeURIComponent(sheetName)}&headers=1`;
+      const response = await requestJsonp(url, 'tqx', `Sheet "${sheetName}"`);
+      if (!response.table || !Array.isArray(response.table.rows)) {
+        throw new Error(`Sheet "${sheetName}": missing table data`);
+      }
+      return response.table;
+    }
+
+    function validateWebAppUrl(value) {
+      const url = String(value || '').trim();
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
+        throw new Error('Enter a deployed https://script.google.com/macros/s/.../exec URL (not /dev).');
+      }
+      return url;
+    }
+
+    async function fetchRelayQuotes() {
+      const url = validateWebAppUrl(state.sheetConfig.quoteAppUrl);
+      return Promise.all(Object.keys(state.stocks).map(async symbol => {
+        const quote = await requestJsonp(`${url}?symbol=${encodeURIComponent(symbol)}`, 'callback', `Quote ${symbol}`);
+        if (quote.symbol !== symbol || !Number.isFinite(quote.price) || quote.price <= 0 ||
+            typeof quote.time !== 'string' || !Number.isFinite(Date.parse(quote.time))) {
+          throw new Error(`Quote ${symbol}: invalid symbol, price or provider timestamp`);
+        }
+        return {
+          symbol, price: quote.price, high: quote.high, low: quote.low, volume: quote.volume,
+          changePct: Number.isFinite(quote.prevClose) && quote.prevClose > 0
+            ? (quote.price / quote.prevClose - 1) * 100 : undefined,
+          quoteTime: quote.time
+        };
+      }));
     }
 
     function parseGvizRows(table) {
@@ -1955,6 +2077,13 @@ function doGet(e) {
       });
     }
 
+    function requireSheetColumns(table, names, tab) {
+      const labels = (table.cols || []).map(c => String(c.label || '').trim().toLowerCase());
+      if (!names.every(name => labels.includes(name))) {
+        throw new Error(`${tab}: expected headers ${names.join(', ')} in row 1. Check that the tab exists; Google may return Sheet1 for a missing tab.`);
+      }
+    }
+
     function setSyncStatus(isLive, msg) {
       const dot = document.getElementById('syncPulseDot');
       const txt = document.getElementById('syncStatusText');
@@ -1965,63 +2094,84 @@ function doGet(e) {
     }
 
     async function syncFromGoogleSheet(isManual = false) {
-      if (isSyncing) return;
+      if (isSyncing) {
+        if (isManual) showToast('A sync is already running. Please wait.', true);
+        return false;
+      }
       const sheetId = state.sheetConfig.sheetId;
-      if (!sheetId) {
+      const useRelay = state.sheetConfig.priceFeed === 'appsScript';
+      if (!sheetId && !useRelay) {
         setSyncStatus(false, 'LOCAL MODE • Click "Sheet Sync Setup" to connect your Google Sheet');
         if (isManual) openModal('sheetSyncModal');
-        return;
+        return false;
       }
 
+      const version = syncVersion;
       isSyncing = true;
-      setSyncStatus(false, 'SYNCING • Fetching Google Sheet...');
+      setSyncStatus(false, 'SYNCING • Fetching prices...');
 
       try {
-        // 1. Read live prices from Sheet1
-        const priceTable = await fetchGvizSheet(sheetId, 'Sheet1');
-        const priceRows = parseGvizRows(priceTable);
+        let priceRows;
+        if (useRelay) {
+          priceRows = await fetchRelayQuotes();
+        } else {
+          const priceTable = await fetchGvizSheet(sheetId, 'Sheet1');
+          requireSheetColumns(priceTable, ['symbol', 'price'], 'Sheet1');
+          priceRows = parseGvizRows(priceTable);
+        }
+        if (version !== syncVersion) return false;
         let updatedCount = 0;
 
         for (const r of priceRows) {
           const sym = String(r.symbol || r._raw[0] || '').trim().toUpperCase();
           const price = parseFloat(r.price !== undefined ? r.price : r._raw[1]);
-          if (!sym || sym === 'SYMBOL' || isNaN(price) || price <= 0) continue;
+          if (!sym || sym === 'SYMBOL' || !Number.isFinite(price) || price <= 0) continue;
 
           const stk = ensureStockExists(sym, price);
-          const changePct = parseFloat(r.changepct !== undefined ? r.changepct : r._raw[2]);
-          const high = parseFloat(r.high !== undefined ? r.high : r._raw[3]);
-          const low = parseFloat(r.low !== undefined ? r.low : r._raw[4]);
-          const vol = parseFloat(r.volume !== undefined ? r.volume : r._raw[5]);
+          const raw = r._raw || [];
+          const changePct = parseFloat(r.changePct !== undefined ? r.changePct : (r.changepct !== undefined ? r.changepct : raw[2]));
+          const high = parseFloat(r.high !== undefined ? r.high : raw[3]);
+          const low = parseFloat(r.low !== undefined ? r.low : raw[4]);
+          const vol = parseFloat(r.volume !== undefined ? r.volume : raw[5]);
 
           stk.price = +price.toFixed(2);
           if (!isNaN(changePct)) stk.changePct = +changePct.toFixed(2);
           if (!isNaN(high) && high > 0) stk.high = +high.toFixed(2);
           if (!isNaN(low) && low > 0) stk.low = +low.toFixed(2);
           if (!isNaN(vol) && vol >= 0) stk.volume = vol;
-          stk.quoteSource = 'GOOGLE SHEET LIVE';
+          stk.quoteSource = useRelay ? 'YAHOO / APPS SCRIPT' : 'GOOGLE SHEET (DELAYED)';
+          stk.quoteTime = r.quoteTime || null;
+          stk.lastReceivedAt = new Date().toISOString();
           const series = stk.intradaySeries || [];
           if (!series.length || series[series.length - 1] !== stk.price) {
             stk.intradaySeries = [...series.slice(-29), stk.price];
           }
           updatedCount++;
         }
+        if (!updatedCount) throw new Error('No valid quotes returned. Check Sheet1 headers (Symbol, Price) and numeric prices.');
 
-        // 2. Optionally read Trades tab (ignore error if user hasn't created Trades tab yet)
         let tradesImported = 0;
-        try {
+        let tradesWarning = '';
+        if (sheetId) try {
           const tradesTable = await fetchGvizSheet(sheetId, 'Trades');
+          if (version !== syncVersion) return false;
+          requireSheetColumns(tradesTable, ['date', 'symbol', 'action', 'qty', 'price'], 'Trades');
           const tradeRows = parseGvizRows(tradesTable);
           const sheetTrades = [];
 
           for (const r of tradeRows) {
             const sym = String(r.symbol || r._raw[1] || '').trim().toUpperCase();
-            const action = String(r.action || r._raw[2] || 'BUY').trim().toUpperCase();
-            const qty = parseInt(r.qty !== undefined ? r.qty : r._raw[3], 10);
+            const action = String(r.action || '').trim().toUpperCase();
+            const qty = Number(r.qty);
             const price = parseFloat(r.price !== undefined ? r.price : r._raw[4]);
-            if (!sym || sym === 'SYMBOL' || isNaN(qty) || qty <= 0 || isNaN(price) || price <= 0) continue;
+            if (!sym && !r.action && !r.qty && !r.price) continue;
+            if (!/^[A-Z0-9&._-]+$/.test(sym) || !['BUY', 'SELL'].includes(action) ||
+                !Number.isInteger(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
+              throw new Error('Trades: invalid symbol, action, quantity or price. No trades imported.');
+            }
 
             let rawDate = r.date !== undefined ? r.date : r._raw[0];
-            let dateStr = new Date().toISOString().slice(0, 10);
+            let dateStr = '';
             if (typeof rawDate === 'string' && rawDate.startsWith('Date(')) {
               const parts = rawDate.match(/\d+/g);
               if (parts && parts.length >= 3) {
@@ -2032,6 +2182,11 @@ function doGet(e) {
               }
             } else if (rawDate) {
               dateStr = String(rawDate).slice(0, 10);
+            }
+            const timestamp = Date.parse(dateStr);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !Number.isFinite(timestamp) ||
+                new Date(timestamp).toISOString().slice(0, 10) !== dateStr) {
+              throw new Error('Trades: invalid date. Use real date cells or YYYY-MM-DD. No trades imported.');
             }
 
             ensureStockExists(sym, price);
@@ -2047,7 +2202,7 @@ function doGet(e) {
             });
           }
 
-          if (sheetTrades.length > 0) {
+          if (sheetTrades.length > 0 || state.sheetConfig.syncMode === 'mirror') {
             if (state.sheetConfig.syncMode === 'mirror') {
               state.trades = sheetTrades;
               tradesImported = sheetTrades.length;
@@ -2063,21 +2218,29 @@ function doGet(e) {
               }
             }
           }
-        } catch (_) {
-          // Trades tab is optional
+        } catch (err) {
+          tradesWarning = `; Trades not synced: ${err.message}`;
+          console.warn('Optional Trades sync failed:', err);
         }
 
+        if (version !== syncVersion) return false;
         saveState();
         renderAll();
 
         const timeStr = new Date().toLocaleTimeString('en-IN', { hour12: false });
-        setSyncStatus(true, `LIVE • Sheet Synced ${timeStr} (${updatedCount} quotes${tradesImported ? `, +${tradesImported} trades` : ''})`);
-        if (isManual) showToast(`Synced ${updatedCount} live quote(s) from Google Sheet!`);
+        const quoteTimes = priceRows.map(r => Date.parse(r.quoteTime)).filter(Number.isFinite);
+        const providerTime = quoteTimes.length
+          ? ` • Oldest quote: ${new Date(Math.min(...quoteTimes)).toLocaleString('en-IN')}` : ' • GOOGLEFINANCE may be delayed up to 20 min';
+        setSyncStatus(!tradesWarning, `CONNECTED • Received ${timeStr} (${updatedCount} quotes${tradesImported ? `, +${tradesImported} trades` : ''})${providerTime}${tradesWarning}`);
+        if (isManual) showToast(`Received ${updatedCount} quote(s).${tradesWarning}`, !!tradesWarning);
+        return true;
       } catch (err) {
-        setSyncStatus(false, 'OFFLINE / SANDBOX BLOCKED • Open HTML locally in Chrome for Live Sheet Sync');
-        if (isManual) {
-          showToast('Sheet sync blocked here (chat preview sandbox blocks external calls). Open HTML locally in your browser.', true);
+        if (version === syncVersion) {
+          setSyncStatus(false, `OFFLINE • ${err.message} • Displaying last known prices`);
+          if (isManual) showToast(err.message, true);
         }
+        console.error('Price feed sync failed:', err);
+        return false;
       } finally {
         isSyncing = false;
       }
@@ -2087,68 +2250,97 @@ function doGet(e) {
       const input = document.getElementById('sheetUrlInput').value;
       const id = extractSheetId(input);
       const statusEl = document.getElementById('sheetReadStatus');
-      if (!id) {
+      const priceFeed = document.getElementById('priceFeedSelect').value;
+      let quoteAppUrl = document.getElementById('quoteAppUrlInput').value.trim();
+      if (isSyncing) {
+        statusEl.textContent = 'A sync is already running. Wait for it to finish, then test again.';
+        return;
+      }
+      if ((!id && priceFeed === 'sheet') || (input.trim() && !id)) {
         statusEl.style.color = 'var(--rose)';
         statusEl.textContent = 'Invalid Google Sheet URL or ID.';
         return;
       }
+      if (priceFeed === 'appsScript') {
+        try {
+          quoteAppUrl = validateWebAppUrl(quoteAppUrl);
+        } catch (err) {
+          statusEl.style.color = 'var(--rose)';
+          statusEl.textContent = err.message;
+          return;
+        }
+      }
+      syncVersion++;
       state.sheetConfig.sheetId = id;
+      state.sheetConfig.priceFeed = priceFeed;
+      state.sheetConfig.quoteAppUrl = quoteAppUrl;
       state.sheetConfig.syncMode = document.getElementById('sheetSyncModeSelect').value;
       saveState();
 
       statusEl.style.color = 'var(--sky)';
-      statusEl.textContent = 'Testing connection to Sheet1...';
-      await syncFromGoogleSheet(false);
+      statusEl.textContent = 'Testing price feed...';
+      const connected = await syncFromGoogleSheet(false);
 
-      const stk = state.stocks[state.activeSymbol];
-      if (stk && stk.quoteSource === 'GOOGLE SHEET LIVE') {
+      if (connected) {
         statusEl.style.color = 'var(--emerald)';
-        statusEl.textContent = `Connected! Live ${stk.symbol} price from Sheet1: ${formatINR(stk.price)}`;
-        showToast('Google Sheet live feed connected!');
+        statusEl.textContent = document.getElementById('syncStatusText').textContent;
+        showToast('Price feed connected. See header for quote timing and trade sync status.');
       } else {
         statusEl.style.color = 'var(--amber)';
-        statusEl.textContent = 'Saved Sheet ID. Note: Chat preview blocks external network calls—save & open this HTML file locally in Chrome to activate live sync.';
+        statusEl.textContent = document.getElementById('syncStatusText').textContent;
       }
     }
 
-    function pushTradeToAppsScript(trade) {
+    async function pushTradeToAppsScript(trade) {
       const url = state.sheetConfig.webAppUrl;
       if (!url) return;
       try {
         const params = new URLSearchParams({
+          action: 'append',
           date: trade.date,
           symbol: trade.symbol,
-          action: trade.action,
+          tradeAction: trade.action,
           qty: String(trade.qty),
           price: String(trade.price),
           notes: trade.notes || ''
         });
-        fetch(`${url}?${params.toString()}`, { method: 'GET', mode: 'no-cors' })
-          .then(() => showToast(`Trade saved & pushed to Google Sheet ("Trades" tab)!`))
-          .catch(() => showToast('Trade saved locally. Use 1-Click Copy Row if Apps Script was blocked.', true));
+        const response = await requestJsonp(`${validateWebAppUrl(url)}?${params.toString()}`, 'callback', 'Trade writer');
+        if (response.ok !== true || !Number.isInteger(response.row) || response.row < 2) {
+          throw new Error('Writer did not acknowledge a saved row. Deploy the updated script.');
+        }
+        showToast('Trade saved locally and acknowledged by Google Sheet.');
       } catch (err) {
-        showToast('Trade saved locally. Copy Row button is ready above.', true);
+        console.error('Trade push was not confirmed:', err);
+        showToast(`Trade saved locally; push unconfirmed: ${err.message}. Check Sheet before copying to avoid duplicates.`, true);
       }
     }
 
-    function testAndSaveWebAppWriter() {
+    async function testAndSaveWebAppWriter() {
       const url = (document.getElementById('webAppUrlInput').value || '').trim();
       const statusEl = document.getElementById('sheetWriteStatus');
-      if (!url || !url.startsWith('https://script.google.com/')) {
+      try {
+        validateWebAppUrl(url);
+        statusEl.textContent = 'Testing deployment...';
+        const result = await requestJsonp(`${url}?test=1`, 'callback', 'Apps Script test');
+        if (result.ok !== true) throw new Error('Deployment did not confirm readiness.');
+      } catch (err) {
         statusEl.style.color = 'var(--rose)';
-        statusEl.textContent = 'Enter a valid https://script.google.com/macros/s/.../exec URL.';
+        statusEl.textContent = err.message;
         return;
       }
       state.sheetConfig.webAppUrl = url;
       saveState();
       statusEl.style.color = 'var(--emerald)';
-      statusEl.textContent = 'Apps Script Writer URL saved! New site trades will push to your "Trades" tab.';
+      statusEl.textContent = 'Deployment reachable. Writer URL saved; writes require ALLOW_PUBLIC_WRITES = true in the script.';
       showToast('Apps Script writer URL saved.');
     }
 
     function disconnectGoogleSheet() {
+      syncVersion++;
       state.sheetConfig.sheetId = '';
       state.sheetConfig.webAppUrl = '';
+      state.sheetConfig.quoteAppUrl = '';
+      state.sheetConfig.priceFeed = 'sheet';
       saveState();
       populateSheetSyncModal();
       setSyncStatus(false, 'LOCAL MODE • Sheet sync disconnected');
@@ -2423,6 +2615,10 @@ function doGet(e) {
 
     function renderAll() {
       const holdings = computeHoldingsFromLedger();
+      const recoveryNotice = document.getElementById('tradeRecoveryNotice');
+      const recoveredCount = Array.isArray(state.quarantinedTrades) ? state.quarantinedTrades.length : 0;
+      recoveryNotice.style.display = recoveredCount ? 'block' : 'none';
+      recoveryNotice.textContent = `${recoveredCount} malformed Sheet price row(s) excluded from holdings. Your real trades were kept. Export JSON retains excluded rows under quarantinedTrades for review.`;
       const sym = state.activeSymbol;
       const stk = ensureStockExists(sym, 100);
       const hold = holdings.bySymbol[sym] || { qty: 0, invested: 0, avgPrice: 0, netBreakeven: 0 };
@@ -2484,7 +2680,10 @@ function doGet(e) {
       document.getElementById('activeStockSub').textContent = `${stk.name} • NSE Equity`;
       const srcBadge = document.getElementById('quoteSourceBadge');
       srcBadge.textContent = stk.quoteSource || 'LOCAL / REF';
-      srcBadge.className = 'badge ' + (stk.quoteSource === 'GOOGLE SHEET LIVE' ? 'badge-emerald' : 'badge-amber');
+      srcBadge.className = 'badge ' + (stk.lastReceivedAt ? 'badge-sky' : 'badge-amber');
+      srcBadge.title = stk.lastReceivedAt
+        ? `Last received: ${stk.lastReceivedAt}. ${stk.quoteTime ? `Provider quote: ${stk.quoteTime}` : 'Provider timestamp unavailable; quote may be delayed.'}`
+        : 'Reference or manual price; not a current feed quote.';
       document.getElementById('fallingKnifePill').style.display = sig.fallingKnife ? 'inline-flex' : 'none';
 
       document.getElementById('livePriceDisplay').textContent = formatINR(stk.price);
@@ -2716,11 +2915,11 @@ function doGet(e) {
     function initApp() {
       try {
         state = loadState();
+        if (state.quarantinedTrades && state.quarantinedTrades.length) saveState();
         bindEventListeners();
         renderAll();
         setupAutoRefreshTimer();
-        // Attempt initial Google Sheet sync (gracefully degrades if in chat sandbox)
-        if (state.sheetConfig.sheetId) {
+        if (state.sheetConfig.sheetId || state.sheetConfig.priceFeed === 'appsScript') {
           syncFromGoogleSheet(false);
         }
       } catch (err) {

@@ -1,2 +1,54 @@
 # Stocks
 
+Open [index.html.html](./index.html.html) in a normal browser tab. Restricted
+previews or browser/network policies may block the external JSONP scripts.
+
+## Google Sheet feed
+
+1. Share the Sheet as **Anyone with the link / Viewer**.
+2. In **File > Settings > Calculation**, select **On change and every minute**.
+3. Use a `Sheet1` tab with row-one headers:
+   `Symbol`, `Price`, `ChangePct`, `High`, `Low`, `Volume`.
+   The dashboard's **Sheet Sync Setup** can copy the GOOGLEFINANCE formulas.
+4. Select **Google Sheet (JSONP)**, enter the Sheet URL, then test and save.
+5. If importing trades, create a separate `Trades` tab with headers:
+   `Date`, `Symbol`, `Action`, `Qty`, `Price`, `TotalValue`, `Notes`.
+   Use date cells or `YYYY-MM-DD`, `BUY`/`SELL`, positive whole quantities,
+   and numeric prices. Do not put live price formulas in historical trades.
+
+Missing/malformed `Trades` data is reported without changing the ledger. Google
+may return `Sheet1` when a requested tab does not exist; its price rows must
+never be imported as purchases. Previously misread rows identifiable by a
+symbol in the date field are excluded automatically and retained in
+`quarantinedTrades` in **Export JSON**. Real trades and cash are preserved.
+
+GOOGLEFINANCE can be delayed by up to 20 minutes. Faster dashboard polling or
+Sheet recalculation does not guarantee newer quotes. The header reports when
+data was received, not a guaranteed real-time market tick.
+
+## Optional Apps Script relay
+
+Copy the script from **Sheet Sync Setup** to the Sheet's **Extensions > Apps
+Script**, then deploy as a web app (**Execute as: Me**, access: **Anyone**).
+Select **Apps Script (Yahoo Finance relay)** in the dashboard and enter its
+`https://script.google.com/macros/s/.../exec` URL in the quote URL field.
+The Sheet URL is optional for relay-only quotes. Choose 15s or 30s polling
+using the top-bar interval selector.
+
+Opening `/exec?symbol=RELIANCE` should return a quote with the provider's `time`,
+or an explicit `error`. Yahoo availability, throttling, market hours and quote
+delays still apply; this is not a guaranteed real-time NSE feed. A successful
+poll can return the same quote timestamp repeatedly.
+
+The same deployment optionally supports trade writes using the separate writer
+URL field. **Anonymous writes are disabled by default** in the copied script.
+Enable `ALLOW_PUBLIC_WRITES` only if public writes to that sheet are acceptable.
+Re-deploy the updated script when upgrading; writes now require `action=append`
+and an acknowledged saved row. If a push is unconfirmed, check the Sheet before
+copying/retrying to avoid duplicates.
+
+## Validation
+
+With Node.js installed, run `node --test tests\feed.test.cjs`. Tests use simulated
+Google/Yahoo responses and never write to a live Sheet.
+
